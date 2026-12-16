@@ -4,9 +4,9 @@ require dirname(__DIR__).'/app/bootstrap.php';
 foreach (['booking','content','accounts','view','admin-views'] as $module) require ROOT.'/app/'.$module.'.php';
 header('Cache-Control: no-store');
 $tab='dashboard';$user=null;$error=null;$code=null;$notificationCount=0;
-$tabs=['dashboard'=>'Dashboard','requests'=>'Requests','slots'=>'Availability','projects'=>'Projects','cms'=>'Website CMS','notifications'=>'Notifications','activity'=>'Activity','accounts'=>'Accounts'];
+$tabs=['dashboard'=>'Dashboard','requests'=>'Manage Appointments','slots'=>'Availability','projects'=>'Projects','history'=>'History','notifications'=>'Notifications','messages'=>'Messages','cms'=>'Website CMS','activity'=>'Activity','accounts'=>'Accounts'];
 try {
-    $tab=choice($_GET,'tab',[...array_keys($tabs),'request','reset','print','messages'],false)??'dashboard';
+    $tab=choice($_GET,'tab',[...array_keys($tabs),'request','reset','print'],false)??'dashboard';
     $user=admin();
     if ($tab==='accounts' && $user && $user['role']!=='owner') {
         $tab='dashboard';
@@ -32,15 +32,12 @@ try {
                 $created=create_slot_series($user,$_POST);
                 flash($created ? "$created new slots created." : 'No new slots. Existing slots were preserved.');
                 redirect(slots_url(['month'=>substr($_POST['from'],0,7)]));
-            case 'decision':
-                $record=id($record); decision($user,$record,choice($_POST,'decision',['approved','declined']));
-                $target='admin.php?tab=request&id='.$record.inbox_filters(); break;
             case 'meeting':
                 $record=id($record); record_meeting($user,$record,$_POST);
                 $target='admin.php?tab=request&id='.$record.inbox_filters(); break;
             case 'project':
                 $record=id($record); save_project($user,$record,$_POST);
-                $target='admin.php?tab=request&id='.$record.inbox_filters(); break;
+                $target='admin.php?tab=request&id='.$record.'#project'; break;
             case 'content':
             case 'delete_content':
             case 'image':
@@ -57,9 +54,11 @@ try {
                 $target='admin.php?tab=cms&kind='.$kind.($record?'&id='.$record.'#entry-editor':''); break;
             case 'template':
                 $event=choice($_POST,'event',EVENTS);
-                $body=field($_POST,'body',500,true);
-                if (in_array($event,['confirmation','rescheduled','cancelled'],true) && !str_contains($body,'{form}')) fail('Include {form} in this template.');
-                if (mb_strlen(strtr($body,['{form}'=>str_repeat('X',19),'{appointment}'=>str_repeat('X',32),'{visit}'=>str_repeat('X',32)]))>600)
+                $body=field($_POST,'body',800,true);
+                if (in_array($event,['confirmation','cancelled'],true) && !str_contains($body,'{form}')) fail('Include {form} in this template.');
+                if ($event==='cancelled' && (!str_contains($body,'{reason}') || !str_contains($body,'{rebook_link}')))
+                    fail('Include {reason} and {rebook_link} in the cancellation template.');
+                if (mb_strlen(strtr($body,['{form}'=>str_repeat('X',19),'{appointment}'=>str_repeat('X',32),'{visit}'=>str_repeat('X',32),'{reason}'=>str_repeat('X',255),'{rebook_link}'=>str_repeat('X',120)]))>1000)
                     fail('The template is too long once its placeholders are filled.');
                 tx(function () use ($event,$body,$user) {
                     run('UPDATE message_templates SET body=? WHERE event=?',[$body,$event]);
@@ -70,9 +69,8 @@ try {
                 staff_access(require_admin(true),id($record),$_POST);
                 $target='admin.php?tab=accounts'; break;
             case 'cancel':
-            case 'reschedule':
                 $record=id($record);
-                change_appointment($user,$record,$action,$_POST);
+                cancel_appointment($user,$record,$_POST);
                 $target='admin.php?tab=request&id='.$record.inbox_filters(); break;
             case 'staff':
                 create_staff(require_admin(true),$_POST); $target='admin.php?tab=accounts'; break;
@@ -99,7 +97,16 @@ if ($tab==='print' && $user) {
     $tab='requests';
 }
 $isAccessPage = $tab === 'reset' || !$user;
+$requestNav = 'requests';
 if (!$isAccessPage) {
+    if ($tab==='request' && isset($_GET['id'])) {
+        try {
+            $reqId = id($_GET['id']);
+            if (($_GET['from']??'')==='history') $requestNav = 'history';
+            elseif (one('SELECT 1 FROM projects WHERE request_id=?',[$reqId])) $requestNav = 'projects';
+            elseif (one("SELECT 1 FROM requests r LEFT JOIN meetings m ON m.request_id=r.id WHERE r.id=? AND (r.status='cancelled' OR m.outcome='inquiry')",[$reqId])) $requestNav = 'history';
+        } catch(Throwable $e) { $requestNav = 'requests'; }
+    }
     try { $notificationCount=staff_notification_count(); }
     catch(Throwable $e) { error_log((string)$e); }
 }
@@ -115,8 +122,9 @@ page_start($tab==='reset'?'Reset password':($user?($tabs[$tab]??'Request details
       </div>
       <div class="staff-menu" id="staff-menu">
         <nav aria-label="Staff navigation">
-          <?php foreach($tabs as $key=>$label): if($key==='accounts' && $user['role']!=='owner') continue; ?>
-            <a href="admin.php?tab=<?= e($key) ?>"<?= $tab===$key || ($key==='requests' && $tab==='request')?' aria-current="page"':'' ?>
+          <?php foreach($tabs as $key=>$label): if($key==='accounts' && $user['role']!=='owner') continue;
+            $active=$tab===$key || ($tab==='request' && $key===$requestNav); ?>
+            <a href="admin.php?tab=<?= e($key) ?>"<?= $active?' aria-current="page"':'' ?>
               <?= $key==='notifications' && $notificationCount?'aria-describedby="staff-notification-count"':'' ?>>
               <?= e($label) ?>
               <?php if ($key==='notifications' && $notificationCount): ?>
@@ -164,6 +172,7 @@ page_start($tab==='reset'?'Reset password':($user?($tabs[$tab]??'Request details
           'request'=>request_screen(id($_GET['id']??null)),
           'slots'=>slots_screen(),
           'projects'=>projects_screen(),
+          'history'=>history_screen(),
           'cms'=>cms_screen(),
           'notifications'=>notifications_screen(),
           'messages'=>messages_screen(),

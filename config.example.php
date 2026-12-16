@@ -4,4 +4,5 @@ return [
     'username' => 'root', 'password' => '',
     'message_mode' => 'demo',
     'message_gateway' => '', 'message_token' => '',
+    'base_url' => '',
 ];

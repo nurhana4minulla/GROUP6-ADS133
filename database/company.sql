@@ -27,6 +27,7 @@ INSERT IGNORE INTO content_images(content_id,path,alt,sort_order)
 SELECT id,'assets/supplies-15-2.webp','Additional pool supplies from the company catalogue',4 FROM content WHERE kind='service' AND slug='supplies';
 INSERT IGNORE INTO message_templates(event,body) VALUES
 ('confirmation','Prime Pool Peninsula: Your appointment {form} is confirmed for {appointment}.'),
+('cancelled','Prime Pool Peninsula has cancelled {form} for {appointment}. Reason: {reason}. Rebook here: {rebook_link}'),
 ('appointment_reminder','Prime Pool Peninsula: Your appointment {form} is tomorrow at {appointment}.'),
 ('site_reminder','Prime Pool Peninsula: Your site visit for {form} is scheduled for {visit}.'),
 ('ongoing','Prime Pool Peninsula: Your project for {form} is now ongoing.'),

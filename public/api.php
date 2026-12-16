@@ -16,7 +16,7 @@ function api_data(): array {
     return $data;
 }
 try {
-    $resource=choice($_GET,'resource',[...CONTENT_KINDS,'availability','slots','requests','booking','session','projects']);
+    $resource=choice($_GET,'resource',[...CONTENT_KINDS,'availability','rebook','slots','requests','history','booking','session','projects','messages']);
     $id=isset($_GET['id'])?id($_GET['id']):null;
     $method=method();
     if ($method==='GET') {
@@ -28,8 +28,20 @@ try {
                 return $id?content_entry($resource,$id,$manage):content_list($resource,$manage);
             })(),
             'availability'=>availability(),
+            'rebook'=>(function () {
+                $token=field($_GET,'token',64,true);
+                $found=rebook_lookup($token);
+                if (!$found) fail('Rebooking link is invalid or expired.',404);
+                return ['form_number'=>$found['form_number'],'starts_at'=>$found['starts_at'],'cancellation_reason'=>$found['cancellation_reason'],'prefill'=>rebook_prefill($found)];
+            })(),
             'session'=>['csrf'=>csrf(),'admin'=>admin()],
             'requests'=>(function () use ($id) { require_admin(); return $id?request_detail($id):request_list($_GET); })(),
+            'history'=>(function () { require_admin(); return history_list($_GET); })(),
+            'messages'=>(function () use ($offset) {
+                require_admin();
+                if (isset($_GET['request_id'])) return rows('SELECT * FROM messages WHERE request_id=? ORDER BY id DESC',[id($_GET['request_id'])]);
+                return rows('SELECT * FROM messages ORDER BY id DESC LIMIT 200 OFFSET '.$offset);
+            })(),
             'slots'=>(function () use ($offset) { require_admin(); return rows('SELECT * FROM slots ORDER BY starts_at DESC LIMIT 200 OFFSET '.$offset); })(),
             'projects'=>(function () use ($offset) {
                 require_admin();
@@ -63,8 +75,8 @@ try {
                 if (!$id) http_response_code(201);
             } elseif ($resource==='requests' && $method==='PATCH' && $id) {
                 if (($data['action']??'')==='meeting') record_meeting($user,$id,$data);
-                elseif (in_array($data['action']??'',['cancel','reschedule'],true)) change_appointment($user,$id,$data['action'],$data);
-                else decision($user,$id,choice($data,'decision',['approved','declined']));
+                elseif (($data['action']??'')==='cancel') cancel_appointment($user,$id,$data);
+                else fail('Unknown request action.',400);
                 $result=request_detail($id);
             } elseif ($resource==='projects' && $id && in_array($method,['POST','PATCH'],true)) {
                 save_project($user,$id,$data);

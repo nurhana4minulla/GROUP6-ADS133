@@ -14,12 +14,12 @@ function slots_screen(): void {
     $monthStart=new DateTimeImmutable(date_input(['month'=>$month.'-01'],'month'));
     if ($monthStart->format('Y-m')!==$month) fail('Choose a valid month.');
     $nextMonth=$monthStart->modify('+1 month');
-    $states=['open'=>'Open','pending'=>'Pending','booked'=>'Booked','closed'=>'Closed','past'=>'Past'];
+    $states=['open'=>'Open','booked'=>'Booked','closed'=>'Blocked','past'=>'Past'];
     $state=choice($_GET,'state',array_keys($states),false);
     $search=field($_GET,'q',100);
     $mode=choice($_GET,'mode',['single','bulk'],false);
     $filters=['month'=>$month,'state'=>$state,'q'=>$search];
-    $stateSql="CASE WHEN r.status='approved' THEN 'booked' WHEN r.status='pending' THEN 'pending'
+    $stateSql="CASE WHEN r.status='booked' THEN 'booked'
         WHEN s.starts_at<=NOW() THEN 'past' WHEN s.is_open=1 THEN 'open' ELSE 'closed' END";
     $query="FROM slots s LEFT JOIN requests r ON r.active_slot=s.id WHERE s.starts_at>=? AND s.starts_at<?";
     $params=[$monthStart->format('Y-m-d'),$nextMonth->format('Y-m-d')];
@@ -29,7 +29,7 @@ function slots_screen(): void {
     }
     if ($search!==null) {
         $query.=" AND (s.starts_at LIKE ? OR DATE_FORMAT(s.starts_at,'%l:%i %p') LIKE ?
-            OR r.client_name LIKE ? OR CONCAT('CRF-',YEAR(r.received_at),'-',LPAD(r.id,GREATEST(4,LENGTH(r.id)),'0')) LIKE ?)";
+            OR r.client_name LIKE ? OR CONCAT('PSA-',YEAR(r.received_at),'-',LPAD(r.id,GREATEST(4,LENGTH(r.id)),'0')) LIKE ?)";
         array_push($params,...array_fill(0,4,'%'.reference_search($search).'%'));
     }
     $counts=array_column(rows("SELECT DATE(s.starts_at) AS day,COUNT(*) AS total $query GROUP BY DATE(s.starts_at)",$params),'total','day');
@@ -50,7 +50,7 @@ function slots_screen(): void {
     <form class="panel filterbar mb-3" method="get" aria-label="Search availability">
       <input type="hidden" name="tab" value="slots">
       <input type="hidden" name="month" value="<?= e($month) ?>">
-      <?php input('Time, client or CRF','q',$search); select_field('Slot status','state',$states,$state);
+      <?php input('Time, client or reference','q',$search); select_field('Slot status','state',$states,$state);
       input('Appointment date','date',$day,'date'); button('Apply filters'); ?>
       <a class="btn btn-outline-secondary" href="<?= e(slots_url(['month'=>$month])) ?>">Clear</a>
     </form>
@@ -100,7 +100,7 @@ function slots_screen(): void {
             <form method="post" class="d-inline"><?= csrf_input() ?>
               <input type="hidden" name="action" value="slot"><input type="hidden" name="id" value="<?= (int)$slot['id'] ?>">
               <input type="hidden" name="starts_at" value="<?= e(local_time($slot['starts_at'])) ?>">
-              <button class="btn btn-link" name="is_open" value="<?= $slot['state']==='open'?'0':'1' ?>"><?= $slot['state']==='open'?'Close':'Reopen' ?></button>
+              <button class="btn btn-link" name="is_open" value="<?= $slot['state']==='open'?'0':'1' ?>"><?= $slot['state']==='open'?'Block':'Reopen' ?></button>
             </form>
           <?php else: ?>—<?php endif; ?></td></tr>
         <?php endforeach; ?></tbody></table>
@@ -135,7 +135,7 @@ function slot_editor(?array $edit,?string $mode,?string $day,array $filters): vo
       <?php else: ?>
         <?php form_start('slot',$edit?(int)$edit['id']:null);
         input('Date and time','starts_at',$_POST['starts_at']??($edit?local_time($edit['starts_at']):$firstDay.'T09:00'),'datetime-local',true);
-        select_field('Availability','is_open',['1'=>'Open','0'=>'Closed'],$_POST['is_open']??$edit['is_open']??1,true);
+        select_field('Availability','is_open',['1'=>'Open','0'=>'Blocked'],$_POST['is_open']??$edit['is_open']??1,true);
         button($edit?'Save slot':'Create slot'); ?></form>
       <?php endif; ?>
     </section>
@@ -148,42 +148,56 @@ const STAFF_NOTIFICATION_SOURCE='FROM requests r JOIN slots s ON s.id=r.slot_id
 
 function notification_groups(): array {
     return [
-        'meetings'=>['Client meetings today','Approved appointments without a recorded meeting outcome.',
-            "r.status='approved' AND m.request_id IS NULL AND s.starts_at>=CURDATE() AND s.starts_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)",'s.starts_at'],
-        'pending'=>['Pending requests for today','Review these requests before the appointment time.',
-            "r.status='pending' AND s.starts_at>NOW() AND s.starts_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)",'s.starts_at'],
-        'overdue'=>['Overdue requests','Includes unreviewed past appointments and requests that expired in the last seven days.',
-            "s.starts_at<=NOW() AND (r.status='pending' OR (r.status='expired' AND s.starts_at>=DATE_SUB(NOW(),INTERVAL 7 DAY)))", 's.starts_at'],
-        'unrecorded'=>['Past meetings without an outcome','Review earlier approved appointments that still need an outcome.',
-            "r.status='approved' AND m.request_id IS NULL AND s.starts_at<CURDATE()", 's.starts_at'],
-        'visits'=>['Site visits today','Scheduled site visits for active requests and projects.',
-            "r.status='approved' AND (p.status IS NULL OR p.status='ongoing') AND v.starts_at>=CURDATE() AND v.starts_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)",'v.starts_at'],
+        'new_bookings'=>['New bookings (24h)','Appointments booked or rebooked in the last 24 hours that have not met yet.',
+            "r.status='booked' AND m.request_id IS NULL AND r.received_at>=DATE_SUB(NOW(),INTERVAL 24 HOUR)",'s.starts_at','','View appointment'],
+        'meetings'=>['Meetings today','Booked appointments scheduled for today without a recorded meeting outcome.',
+            "r.status='booked' AND m.request_id IS NULL AND s.starts_at>=CURDATE() AND s.starts_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)",'s.starts_at','#meeting','Record meeting'],
+        'unrecorded'=>['Past meetings without outcome','Earlier booked appointments that still need a meeting outcome recorded.',
+            "r.status='booked' AND m.request_id IS NULL AND s.starts_at<CURDATE()",'s.starts_at','#meeting','Record meeting'],
+        'ready_project'=>['Ready for pool project','Clients who chose to proceed and still need a pool project created.',
+            "r.status='booked' AND m.outcome='proceed' AND p.request_id IS NULL",'m.recorded_at','#project','Create project'],
+        'visits'=>['Upcoming site visits','Scheduled site visits for today and tomorrow on active appointments or ongoing projects.',
+            "r.status='booked' AND (p.status IS NULL OR p.status='ongoing') AND v.starts_at>=CURDATE() AND v.starts_at<DATE_ADD(CURDATE(),INTERVAL 2 DAY)",'v.starts_at','','View details'],
+        'rebooking'=>['Awaiting rebooking (14d)','Recently cancelled appointments whose one-time rebooking link has not been used yet.',
+            "r.status='cancelled' AND r.rebook_token IS NOT NULL AND r.rebook_token_used_at IS NULL AND s.starts_at>=DATE_SUB(NOW(),INTERVAL 14 DAY)",'s.starts_at','&from=history','View in history'],
     ];
 }
 function staff_notification_count(): int {
     $conditions=array_column(notification_groups(),2);
     $where='('.implode(') OR (',$conditions).')';
-    return (int)one('SELECT COUNT(*) AS total FROM (SELECT r.id '.STAFF_NOTIFICATION_SOURCE.
+    return (int)one('SELECT COUNT(*) AS total FROM (SELECT DISTINCT r.id '.STAFF_NOTIFICATION_SOURCE.
         " WHERE $where LIMIT 100) AS notifications")['total'];
 }
 function notifications_screen(): void {
     $groups=notification_groups();
     $selected=choice($_GET,'group',array_keys($groups),false);
+    $groupCounts=[];
+    foreach ($groups as $key=>$group) {
+        $groupCounts[$key]=(int)one('SELECT COUNT(*) AS n '.STAFF_NOTIFICATION_SOURCE.' WHERE '.$group[2])['n'];
+    }
+    $totalActive=staff_notification_count();
     admin_title('Operations / Philippine time','Notifications');
     ?>
-    <p>Appointment reminders and follow-ups for <?= e(date('l, F j, Y')) ?>.</p>
+    <div class="calendar-heading mb-3">
+      <p class="mb-0">Staff alerts and follow-ups for <?= e(date('l, F j, Y')) ?>.</p>
+      <a class="btn btn-outline-primary" href="admin.php?tab=messages">SMS / Viber log &amp; templates ↗</a>
+    </div>
     <nav class="admin-actions mb-3" aria-label="Notification groups">
-      <a class="btn <?= $selected?'btn-outline-primary':'btn-primary' ?>" href="?tab=notifications"<?= $selected?'':' aria-current="page"' ?>>All notifications</a>
+      <a class="btn <?= $selected?'btn-outline-primary':'btn-primary' ?>" href="?tab=notifications"<?= $selected?'':' aria-current="page"' ?>>All active (<?= $totalActive===100?'99+':$totalActive ?>)</a>
       <?php foreach ($groups as $key=>[$label]): ?>
-        <a class="btn <?= $selected===$key?'btn-primary':'btn-outline-primary' ?>" href="?tab=notifications&amp;group=<?= e($key) ?>"<?= $selected===$key?' aria-current="page"':'' ?>><?= e($label) ?></a>
+        <a class="btn <?= $selected===$key?'btn-primary':'btn-outline-primary' ?>" href="?tab=notifications&amp;group=<?= e($key) ?>"<?= $selected===$key?' aria-current="page"':'' ?>><?= e($label) ?> (<?= $groupCounts[$key] ?>)</a>
       <?php endforeach; ?>
     </nav>
+    <?php if (!$selected && $totalActive===0): ?>
+      <section class="panel"><p class="notification-empty">You’re all caught up. No appointments or projects need attention right now.</p></section>
+    <?php else: ?>
     <div class="notification-list">
-      <?php foreach ($groups as $key=>[$label,$description,$condition,$time]):
+      <?php foreach ($groups as $key=>[$label,$description,$condition,$time,$suffix,$cta]):
         if ($selected && $selected!==$key) continue;
+        if (!$selected && $groupCounts[$key]===0) continue;
         $limit=$selected?50:5;
         $offset=$selected?page_offset():0;
-        $items=rows("SELECT r.id,r.client_name,r.received_at,r.status,$time AS due_at ".STAFF_NOTIFICATION_SOURCE.
+        $items=rows("SELECT r.id,r.client_name,r.received_at,r.status,r.rescheduled_from_id,$time AS due_at ".STAFF_NOTIFICATION_SOURCE.
             " WHERE $condition ORDER BY due_at,r.id LIMIT ".($limit+1)." OFFSET ".$offset);
         ?>
         <section class="panel notification-group" aria-labelledby="notification-<?= e($key) ?>">
@@ -191,15 +205,16 @@ function notifications_screen(): void {
           <p><?= e($description) ?></p>
           <?php if (!$items): ?><p class="notification-empty">No items in this group.</p><?php else: ?>
             <ul><?php foreach (array_slice($items,0,$limit) as $item): ?>
-              <li><div><strong><?= e($item['client_name']) ?></strong><br><small><?= e(human_date($item['due_at'])) ?> PHT</small><?php if($key==='overdue'): ?> <?php badge($item['status']); endif; ?></div>
-                <a href="?tab=request&amp;id=<?= (int)$item['id'] ?><?= $key==='unrecorded'?'#meeting':'' ?>"><?= e(form_no($item)) ?> <small>View request</small></a>
+              <li><div><strong><?= e($item['client_name']) ?></strong><?php if ($key==='new_bookings' && $item['rescheduled_from_id']): ?> <?php badge('rebooked'); ?><?php endif; ?><br><small><?= $key==='ready_project'?'Meeting recorded ':'' ?><?= e(human_date($item['due_at'])) ?> PHT</small></div>
+                <a href="?tab=request&amp;id=<?= (int)$item['id'] ?><?= e($suffix) ?>"><?= e(form_no($item)) ?> <small><?= e($cta) ?></small></a>
               </li>
             <?php endforeach; ?></ul>
           <?php endif; ?>
           <?php if ($selected): pagination(count($items)>$limit);
-          elseif (count($items)>$limit): ?><a href="?tab=notifications&amp;group=<?= e($key) ?>">View all <?= e(strtolower($label)) ?></a><?php endif; ?>
+          elseif (count($items)>$limit): ?><a href="?tab=notifications&amp;group=<?= e($key) ?>">View all <?= e(strtolower($label)) ?> (<?= $groupCounts[$key] ?>)</a><?php endif; ?>
         </section>
       <?php endforeach; ?>
     </div>
+    <?php endif; ?>
     <?php
 }

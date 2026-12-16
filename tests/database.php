@@ -20,6 +20,7 @@ foreach ($tables as $table) verify_database(($engines[$table]??null)==='InnoDB',
 
 $foreignKeys=[
     'requests.slot_id'=>'slots.id',
+    'requests.rescheduled_from_id'=>'requests.id',
     'pool_details.request_id'=>'requests.id',
     'request_features.request_id'=>'requests.id',
     'request_facilities.request_id'=>'requests.id',
@@ -49,10 +50,16 @@ verify_database($unique!==null,'The active appointment claim must have a single-
 $generated=one("SELECT EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
     AND TABLE_NAME='requests' AND COLUMN_NAME='active_slot'");
 verify_database(str_contains(strtoupper($generated['EXTRA']??''),'GENERATED'),'The active appointment claim must be generated.');
-verify_database(!one("SELECT 1 FROM requests WHERE NOT (active_slot <=> CASE WHEN status IN ('pending','approved') THEN slot_id END) LIMIT 1"),
+verify_database(!one("SELECT 1 FROM requests WHERE NOT (active_slot <=> CASE WHEN status = 'booked' THEN slot_id END) LIMIT 1"),
     'Active claims must reflect the request status.');
 verify_database(!one('SELECT active_slot FROM requests WHERE active_slot IS NOT NULL GROUP BY active_slot HAVING COUNT(*)>1 LIMIT 1'),
     'No slot may have more than one active claim.');
+$rebookUnique=one("SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+    AND TABLE_NAME='requests' AND NON_UNIQUE=0 GROUP BY INDEX_NAME HAVING COUNT(*)=1 AND MIN(COLUMN_NAME)='rebook_token'");
+verify_database($rebookUnique!==null,'rebook_token must have a unique index.');
+$rescheduledUnique=one("SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+    AND TABLE_NAME='requests' AND NON_UNIQUE=0 GROUP BY INDEX_NAME HAVING COUNT(*)=1 AND MIN(COLUMN_NAME)='rescheduled_from_id'");
+verify_database($rescheduledUnique!==null,'rescheduled_from_id must have a unique index.');
 
 foreach (require ROOT.'/database/integrity.php' as $table=>$checks) {
     foreach ($checks as $name=>$condition) {
@@ -61,8 +68,8 @@ foreach (require ROOT.'/database/integrity.php' as $table=>$checks) {
         verify_database(!one("SELECT 1 FROM `$table` WHERE NOT ($condition) LIMIT 1"),"Existing rows violate $name.");
     }
 }
-verify_database(!one("SELECT 1 FROM meetings m JOIN requests r ON r.id=m.request_id WHERE r.status<>'approved' LIMIT 1"),
-    'Meeting records require approved requests.');
+verify_database(!one("SELECT 1 FROM meetings m JOIN requests r ON r.id=m.request_id WHERE r.status<>'booked' LIMIT 1"),
+    'Meeting records require booked appointments.');
 verify_database(!one("SELECT 1 FROM projects p JOIN meetings m ON m.request_id=p.request_id WHERE m.outcome<>'proceed' LIMIT 1"),
     'Projects require a proceeding meeting.');
 verify_database(!one("SELECT 1 FROM site_visits v JOIN meetings m ON m.request_id=v.request_id JOIN requests r ON r.id=v.request_id

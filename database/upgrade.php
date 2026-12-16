@@ -7,10 +7,35 @@ $missing = static fn(string $table,string $column): bool => !one(
 if ($missing('setup_state','updated_at')) db()->exec('ALTER TABLE setup_state ADD updated_at DATETIME NULL');
 if ($missing('admins','enabled')) db()->exec('ALTER TABLE admins ADD enabled BOOLEAN NOT NULL DEFAULT 1');
 if ($missing('requests','cancellation_reason')) {
+    db()->exec("ALTER TABLE requests ADD cancellation_reason VARCHAR(255)");
+}
+if ($missing('requests','rebook_token')) {
+    db()->exec("ALTER TABLE requests ADD rebook_token VARCHAR(64) NULL UNIQUE");
+}
+if ($missing('requests','rebook_token_used_at')) {
+    db()->exec("ALTER TABLE requests ADD rebook_token_used_at DATETIME NULL");
+}
+if ($missing('requests','rescheduled_from_id')) {
+    db()->exec("ALTER TABLE requests ADD rescheduled_from_id INT UNSIGNED NULL UNIQUE,
+        ADD CONSTRAINT fk_requests_rescheduled_from FOREIGN KEY (rescheduled_from_id) REFERENCES requests(id) ON DELETE SET NULL");
+}
+$statusColumn = one("SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='requests' AND COLUMN_NAME='status'")['COLUMN_TYPE'] ?? '';
+if ($statusColumn !== "enum('booked','cancelled')") {
+    db()->exec("ALTER TABLE requests MODIFY status ENUM('pending','approved','declined','cancelled','expired','booked') NOT NULL DEFAULT 'booked'");
+    db()->exec("UPDATE requests r JOIN slots s ON s.id=r.slot_id
+        SET r.status='cancelled', r.cancellation_reason=COALESCE(r.cancellation_reason, 'Legacy unapproved request closed during upgrade.')
+        WHERE r.status IN ('declined','expired') OR (r.status='pending' AND s.starts_at<=NOW())");
+    db()->exec("UPDATE requests SET status='booked' WHERE status IN ('approved','pending')");
     db()->exec("ALTER TABLE requests
-        MODIFY status ENUM('pending','approved','declined','cancelled','expired') NOT NULL DEFAULT 'pending',
-        ADD cancellation_reason VARCHAR(255),
-        MODIFY active_slot INT UNSIGNED GENERATED ALWAYS AS (CASE WHEN status IN ('pending','approved') THEN slot_id END) STORED");
+        MODIFY status ENUM('booked','cancelled') NOT NULL DEFAULT 'booked',
+        MODIFY active_slot INT UNSIGNED GENERATED ALWAYS AS (CASE WHEN status = 'booked' THEN slot_id END) STORED");
+}
+$msgLen = (int)(one("SELECT CHARACTER_MAXIMUM_LENGTH AS n FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='messages' AND COLUMN_NAME='body'")['n'] ?? 0);
+if ($msgLen < 1000) {
+    db()->exec('ALTER TABLE message_templates MODIFY body VARCHAR(1000) NOT NULL');
+    db()->exec('ALTER TABLE messages MODIFY body VARCHAR(1000) NOT NULL');
 }
 if ($missing('content','external_url')) {
     db()->exec("ALTER TABLE content
@@ -25,5 +50,7 @@ tx(function () {
     }
 });
 run("INSERT IGNORE INTO message_templates(event,body) VALUES
-    ('cancelled','Prime Pool Peninsula has cancelled {form} for {appointment}. Please contact us to book again.'),
-    ('rescheduled','Prime Pool Peninsula has moved {form} to {appointment}.')");
+    ('cancelled','Prime Pool Peninsula has cancelled {form} for {appointment}. Reason: {reason}. Rebook here: {rebook_link}')");
+run("UPDATE message_templates
+    SET body='Prime Pool Peninsula has cancelled {form} for {appointment}. Reason: {reason}. Rebook here: {rebook_link}'
+    WHERE event='cancelled' AND body='Prime Pool Peninsula has cancelled {form} for {appointment}. Please contact us to book again.'");

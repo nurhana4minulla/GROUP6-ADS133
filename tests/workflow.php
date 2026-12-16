@@ -38,52 +38,98 @@ api('session',profile:'staff');
 api('session','POST',['email'=>$email,'password'=>$password],profile:'staff');
 api('requests',expect:401);
 $slots=api('availability')['data'];
-verify(count($slots)>=2,'At least two slots are required');
+verify(count($slots)>=3,'At least three slots are required');
 $slot=(int)$slots[0]['id'];
+$slot2=(int)$slots[1]['id'];
+$slot3=(int)$slots[2]['id'];
 $data=['slot_id'=>$slot,'client_kind'=>'company','client_name'=>'ADS Demo Client','mobile'=>'+63999'.random_int(1000000,9999999),'contact_method'=>'Email',
  'site_area'=>'Zamboanga City','project_type'=>'Residential Pool','nature'=>'New Construction','features'=>['Waterfall','Other'],
  'feature_other'=>'A fictional water feature','facilities'=>['Existing Pool']];
 api('booking','POST',$data,422);
 $data+=['contact_person'=>'Test Contact','email'=>'fake@example.test'];
 $first=api('booking','POST',$data,201)['data'];
-verify((bool)preg_match('/^CRF-\d{4}-\d{4,}$/',$first['form_number']),'Request number was not assigned');
-verify(!in_array($slot,array_map('intval',array_column(api('availability')['data'],'id')),true),'Pending slot remained visible');
+verify($first['status']==='booked','Booking was not immediately marked booked');
+verify((bool)preg_match('/^PSA-\d{4}-\d{4,}$/',$first['form_number']),'PSA reference code was not assigned');
+verify(!in_array($slot,array_map('intval',array_column(api('availability')['data'],'id')),true),'Booked slot remained visible');
 api('booking','POST',$data,409);
-api('requests&id='.$first['id'],'PATCH',['decision'=>'declined'],profile:'staff');
-verify(in_array($slot,array_map('intval',array_column(api('availability')['data'],'id')),true),'Declined slot was not released');
-$second=api('booking','POST',$data,201)['data'];
+$firstMsgs=api('messages&request_id='.$first['id'],profile:'staff')['data'];
+$firstEvents=array_column($firstMsgs,'event');
+verify(in_array('confirmation',$firstEvents,true) && in_array('appointment_reminder',$firstEvents,true),'Instant booking did not queue confirmation and reminder');
+$firstRef=$first['form_number'];
+verify(in_array($first['id'],array_column(api('requests&q='.$firstRef,profile:'staff')['data'],'id')),'PSA search failed');
+$legacyCrf=preg_replace('/^PSA-/','CRF-',$firstRef);
+verify(in_array($first['id'],array_column(api('requests&q='.$legacyCrf,profile:'staff')['data'],'id')),'Legacy CRF lookup failed');
+
+// Emergency cancellation (release slot) -> generates one-time rebook_token, moves to History, and sends reason + link.
+api('requests&id='.$first['id'],'PATCH',['action'=>'cancel'],422,'staff');
+$cancelled=api('requests&id='.$first['id'],'PATCH',['action'=>'cancel','reason'=>'Heavy typhoon warning','slot_action'=>'release'],200,'staff')['data'];
+verify($cancelled['status']==='cancelled' && !empty($cancelled['rebook_token']),'Cancellation did not generate rebook_token');
+verify(!in_array($first['id'],array_column(api('requests',profile:'staff')['data'],'id'),true),'Cancelled appointment remained in Manage Appointments');
+verify(in_array($first['id'],array_column(api('history&outcome=cancelled',profile:'staff')['data'],'id'),true),'Cancelled appointment missing from History');
+verify(in_array($slot,array_map('intval',array_column(api('availability')['data'],'id')),true),'Released slot did not return to availability');
+$cancelMsgs=api('messages&request_id='.$first['id'],profile:'staff')['data'];
+$cancelMsg=array_values(array_filter($cancelMsgs,fn($m)=>$m['event']==='cancelled'))[0]??null;
+verify($cancelMsg && str_contains($cancelMsg['body'],'Heavy typhoon warning') && str_contains($cancelMsg['body'],'booking.php?rebook='.$cancelled['rebook_token']),
+    'Cancellation message missing reason or rebooking link');
+
+// Client clicks rebooking link -> form auto-fills previous information.
+$rebookInfo=api('rebook&token='.$cancelled['rebook_token'])['data'];
+verify($rebookInfo['form_number']===$firstRef && $rebookInfo['prefill']['client_name']==='ADS Demo Client','Rebook API did not return client prefill');
+$rebookHtml=request('booking.php?rebook='.$cancelled['rebook_token'])['html'];
+verify(str_contains($rebookHtml,'ADS Demo Client') && str_contains($rebookHtml,$cancelled['rebook_token']),'Rebooking page did not auto-fill previous client details');
+
+// Client submits rebooking -> creates new PSA record linked via rescheduled_from_id, expires token, books new slot, queues fresh confirmation & reminder.
+$second=api('booking','POST',['slot_id'=>$slot2,'rebook_token'=>$cancelled['rebook_token']],201)['data'];
 $id=$second['id'];
-api('requests&id='.$id,'PATCH',['decision'=>'approved'],profile:'staff');
-api('requests&id='.$id,'PATCH',['decision'=>'declined'],409,'staff');
 $ref=$second['form_number'];
-verify(in_array($id,array_column(api('requests&q='.$ref,profile:'staff')['data'],'id')),'CRF search failed');
-api('requests&id='.$id,'PATCH',['action'=>'meeting','outcome'=>'proceed'],409,'staff');
-$legacy=preg_replace('/^CRF-/','PSA-',$ref);
-verify(in_array($id,array_column(api('requests&q='.$legacy,profile:'staff')['data'],'id')),'Legacy receipt lookup failed');
-$move=['action'=>'reschedule','slot_id'=>(int)$slots[1]['id']];
-api('requests&id='.$id,'PATCH',['action'=>'reschedule','slot_id'=>$slot],409,'staff');
-$second=api('requests&id='.$id,'PATCH',$move,200,'staff')['data'];
-verify(in_array($slot,array_map('intval',array_column(api('availability')['data'],'id')),true),'Old slot not released');
-$cancelId=api('booking','POST',$data,201)['data']['id'];
-api('requests&id='.$cancelId,'PATCH',['decision'=>'approved'],200,'staff');
-api('requests&id='.$cancelId,'PATCH',['action'=>'cancel'],422,'staff');
-$cancelled=api('requests&id='.$cancelId,'PATCH',['action'=>'cancel','reason'=>'Test cancellation'],200,'staff')['data'];
-verify($cancelled['status']==='cancelled' && in_array($slot,array_map('intval',array_column(api('availability')['data'],'id')),true),'Cancellation failed');
+verify($second['status']==='booked' && $second['id']!==$first['id'] && $second['rescheduled_from_id']===$first['id'],
+    'Rebooking did not create a linked booked appointment');
+verify(!in_array($slot2,array_map('intval',array_column(api('availability')['data'],'id')),true),'Rebooked slot remained visible');
+api('rebook&token='.$cancelled['rebook_token'],expect:404);
+api('booking','POST',['slot_id'=>$slot3,'rebook_token'=>$cancelled['rebook_token']],409);
+$rebookedMsgs=api('messages&request_id='.$id,profile:'staff')['data'];
+$rebookedEvents=array_column($rebookedMsgs,'event');
+verify(in_array('confirmation',$rebookedEvents,true) && in_array('appointment_reminder',$rebookedEvents,true),'Rebooking did not queue fresh confirmation and reminder');
+
+// Emergency cancellation with block slot -> slot stays closed and unavailable.
+$blockBooking=api('booking','POST',['slot_id'=>$slot3]+$data,201)['data'];
+$blocked=api('requests&id='.$blockBooking['id'],'PATCH',['action'=>'cancel','reason'=>'Site emergency','slot_action'=>'block'],200,'staff')['data'];
+verify($blocked['status']==='cancelled' && !in_array($slot3,array_map('intval',array_column(api('availability')['data'],'id')),true),'Blocked slot should not return to availability');
+
+// Meeting & site visit -> Inquiry Only or Proceed -> Pool project Ongoing -> Completed.
+// Inquiry-only meeting clears site fields, keeps optional notes only, and moves to History.
+$inquiryRes=api('requests&id='.$id,'PATCH',['action'=>'meeting','outcome'=>'inquiry','accessibility'=>'Easily Accessible','full_address'=>'Should be ignored','meeting_notes'=>'Just checking pricing'],profile:'staff')['data'];
+verify($inquiryRes['meeting']['outcome']==='inquiry' && $inquiryRes['meeting']['accessibility']===null && $inquiryRes['meeting']['full_address']===null && $inquiryRes['meeting']['notes']==='Just checking pricing','Inquiry-only meeting kept site fields');
+verify(!in_array($id,array_column(api('requests',profile:'staff')['data'],'id'),true),'Inquiry-only appointment remained in Manage Appointments');
+verify(in_array($id,array_column(api('history&outcome=inquiry',profile:'staff')['data'],'id'),true),'Inquiry-only appointment missing from History');
 $beforeAppointment=(new DateTimeImmutable('now',new DateTimeZone('Asia/Manila')))->modify('-1 minute')->format('Y-m-d\TH:i');
-api('requests&id='.$id,'PATCH',['action'=>'meeting','outcome'=>'proceed','met_early'=>'1','needs_visit'=>'1','visit'=>$beforeAppointment],422,'staff');
+api('requests&id='.$id,'PATCH',['action'=>'meeting','outcome'=>'proceed','needs_visit'=>'1','visit'=>$beforeAppointment],422,'staff');
 $future=(new DateTimeImmutable($second['starts_at']))->modify('+5 days')->format('Y-m-d\TH:i');
-$meeting=api('requests&id='.$id,'PATCH',['action'=>'meeting','outcome'=>'proceed','met_early'=>'1','needs_visit'=>'1','visit'=>$future],profile:'staff')['data'];
+$meeting=api('requests&id='.$id,'PATCH',['action'=>'meeting','outcome'=>'proceed','needs_visit'=>'1','visit'=>$future],profile:'staff')['data'];
 verify($meeting['meeting']['visit']!==null && count($meeting['features'])===2,'Meeting or optional features were lost');
 $today=(new DateTimeImmutable('now',new DateTimeZone('Asia/Manila')))->format('Y-m-d');
+$tomorrow=(new DateTimeImmutable('now',new DateTimeZone('Asia/Manila')))->modify('+1 day')->format('Y-m-d');
 api('projects&id='.$id,'POST',['project_status'=>'ongoing','started_on'=>$today],profile:'staff');
-api('projects&id='.$id,'PATCH',['project_status'=>'completed','started_on'=>$today,'completed_on'=>$today],409,'staff');
+verify(!in_array($id,array_column(api('requests',profile:'staff')['data'],'id'),true),'Converted project still appeared in Manage Appointments');
+verify(in_array($id,array_column(api('projects',profile:'staff')['data'],'request_id'),true),'Converted project missing from Projects list');
+verify(in_array($id,array_column(api('history&outcome=project',profile:'staff')['data'],'id'),true),'Converted project missing from History');
+api('projects&id='.$id,'PATCH',['project_status'=>'ongoing','started_on'=>$tomorrow],409,'staff');
+api('projects&id='.$id,'PATCH',['project_status'=>'completed','completed_on'=>$today],422,'staff');
+api('projects&id='.$id,'PATCH',['project_status'=>'completed','completed_on'=>$tomorrow],422,'staff');
 api('requests&id='.$id,'PATCH',['action'=>'cancel','reason'=>'Invalid after meeting'],409,'staff');
 api('requests&id='.$id,'PATCH',['action'=>'meeting','outcome'=>'proceed'],409,'staff');
 $ongoingPage=request('admin.php?tab=request&id='.$id,profile:'staff')['html'];
-verify(str_contains($ongoingPage,'Update project') && !str_contains($ongoingPage,'value="meeting"'),'Ongoing record exposes a meeting editor');
-$project=api('projects&id='.$id,'PATCH',['project_status'=>'completed','started_on'=>$today,'completed_on'=>$today,
-    'cancel_visit'=>'1','visit_reason'=>'Client cancelled the visit'],profile:'staff')['data'];
+verify(str_contains($ongoingPage,'Update project') && !str_contains($ongoingPage,'value="meeting"') && !str_contains($ongoingPage,'name="started_on"'),'Ongoing record exposes a meeting or start-date editor');
+$afterVisit=(new DateTimeImmutable($meeting['meeting']['visit']))->modify('+1 day')->format('Y-m-d');
+$project=api('projects&id='.$id,'PATCH',['project_status'=>'completed','completed_on'=>$afterVisit],profile:'staff')['data'];
 verify($project['status']==='completed','Project was not completed');
+api('requests&id='.$id,'PATCH',['action'=>'meeting','outcome'=>'proceed'],409,'staff');
+api('projects&id='.$id,'PATCH',['project_status'=>'ongoing'],409,'staff');
+api('projects&id='.$id,'PATCH',['started_on'=>'2020-01-01'],409,'staff');
+$updatedNotes=api('projects&id='.$id,'PATCH',['project_notes'=>'Final handover signed by client.'],profile:'staff')['data'];
+verify($updatedNotes['notes']==='Final handover signed by client.' && $updatedNotes['status']==='completed','Completed project notes update failed');
+$completedPage=request('admin.php?tab=request&id='.$id,profile:'staff')['html'];
+verify(str_contains($completedPage,'Completed project') && str_contains($completedPage,'Save notes') && !str_contains($completedPage,'value="meeting"') && !str_contains($completedPage,'name="started_on"'),'Completed project UI did not lock status, dates, and meeting details');
 verify(str_contains(request('admin.php?tab=projects&q='.$ref,profile:'staff')['html'],'id='.$id.'#project'),'Project search failed');
 $print=request('admin.php?tab=print&id='.$id,profile:'staff')['html'];
 verify(str_contains($print,'Client Request Form') && str_contains($print,$second['form_number']),'Print form missing reference');
@@ -136,9 +182,10 @@ api('portfolio&id='.$record,'DELETE',[],profile:'staff');
 api('portfolio&id='.$record,expect:404);
 clearstatcache(true,$disk);
 verify(!is_file($disk),'Deleted upload remained on disk');
-foreach(['dashboard','slots','requests','projects','cms','notifications','messages','activity','accounts'] as $tab) {
+foreach(['dashboard','slots','requests','projects','history','cms','notifications','messages','activity','accounts'] as $tab) {
     $body=request('admin.php?tab='.$tab,profile:'staff')['html'];
     verify(!str_contains($body,'could not complete') && str_contains($body,'Operations'),"Staff tab failed: $tab");
+    if ($tab==='notifications') verify(str_contains($body,'New bookings (24h)') && str_contains($body,'Ready for pool project') && str_contains($body,'tab=messages'),'Notifications tab missing upgraded groups or Messages link');
 }
 $teamCms=request('admin.php?tab=cms&kind=team',profile:'staff')['html'];
 verify(!str_contains($teamCms,'could not complete') && str_contains($teamCms,'Team portfolios') && str_contains($teamCms,'Luis Miguel Alfaro'),'Team CMS tab failed');
@@ -173,4 +220,4 @@ api('requests',expect:401,profile:'limited');
 api('session','POST',['email'=>$staffEmail,'password'=>$newPassword],401,'limited');
 request('admin.php?tab=accounts','POST',['action'=>'access','id'=>$limitedId,'enabled'=>'1'],303,'staff',true);
 api('session','POST',['email'=>$staffEmail,'password'=>$newPassword],200,'limited');
-echo "CRF search, booking, rescheduling, cancellation, meeting dates, appointment decisions, project tracking, single/batch print, CMS CRUD, protected uploads, staff roles and password reset passed.\n";
+echo "Instant booking, PSA codes, emergency cancel/block, one-time rebooking token, meetings, project tracking, single/batch print, CMS CRUD, protected uploads, staff roles and password reset passed.\n";

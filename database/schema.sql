@@ -13,16 +13,20 @@ CREATE TABLE IF NOT EXISTS slots (
 CREATE TABLE IF NOT EXISTS requests (
  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, slot_id INT UNSIGNED NOT NULL,
  received_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
- status ENUM('pending','approved','declined','cancelled','expired') NOT NULL DEFAULT 'pending',
+ status ENUM('booked','cancelled') NOT NULL DEFAULT 'booked',
  cancellation_reason VARCHAR(255),
- active_slot INT UNSIGNED GENERATED ALWAYS AS (CASE WHEN status IN ('pending','approved') THEN slot_id END) STORED UNIQUE,
+ rebook_token VARCHAR(64) NULL UNIQUE,
+ rebook_token_used_at DATETIME NULL,
+ rescheduled_from_id INT UNSIGNED NULL UNIQUE,
+ active_slot INT UNSIGNED GENERATED ALWAYS AS (CASE WHEN status = 'booked' THEN slot_id END) STORED UNIQUE,
  client_name VARCHAR(160) NOT NULL, client_kind ENUM('individual','company') NOT NULL,
  contact_person VARCHAR(160), mobile VARCHAR(30) NOT NULL, email VARCHAR(254),
  contact_method VARCHAR(40) NOT NULL, contact_other VARCHAR(160), site_area VARCHAR(160) NOT NULL,
  project_name VARCHAR(200) NOT NULL, project_type VARCHAR(80) NOT NULL, project_other VARCHAR(160),
  nature VARCHAR(80) NOT NULL, nature_other VARCHAR(160), notes TEXT,
  INDEX request_inbox (status, received_at), INDEX received (received_at),
- FOREIGN KEY (slot_id) REFERENCES slots(id) ON DELETE RESTRICT
+ FOREIGN KEY (slot_id) REFERENCES slots(id) ON DELETE RESTRICT,
+ FOREIGN KEY (rescheduled_from_id) REFERENCES requests(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS pool_details (
  request_id INT UNSIGNED PRIMARY KEY, pool_type VARCHAR(80), type_other VARCHAR(160),
@@ -63,12 +67,12 @@ CREATE TABLE IF NOT EXISTS content_images (
  UNIQUE (content_id,path), FOREIGN KEY (content_id) REFERENCES content(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS message_templates (
- event VARCHAR(32) PRIMARY KEY, body VARCHAR(600) NOT NULL
+ event VARCHAR(32) PRIMARY KEY, body VARCHAR(1000) NOT NULL
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS messages (
  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, request_id INT UNSIGNED NOT NULL, event VARCHAR(32) NOT NULL,
  occurrence VARCHAR(19) NOT NULL DEFAULT '', due_at DATETIME NOT NULL, expires_at DATETIME, channel ENUM('sms','viber') NOT NULL,
- recipient VARCHAR(30) NOT NULL, body VARCHAR(600) NOT NULL,
+ recipient VARCHAR(30) NOT NULL, body VARCHAR(1000) NOT NULL,
  status ENUM('queued','sending','simulated','sent','failed','cancelled') NOT NULL DEFAULT 'queued',
  processed_at DATETIME, error VARCHAR(255),
  UNIQUE (request_id,event,occurrence), INDEX outbox (status,due_at),

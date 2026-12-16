@@ -23,14 +23,18 @@ if (menu && nav) {
 }
 for (const form of document.forms) {
     const update = () => {
-        const visit = form.querySelector('[data-visit]');
-        if (visit) {
-            visit.hidden = form.elements.outcome.value !== 'proceed';
+        const proceedOnly = form.querySelector('[data-proceed-only]');
+        if (proceedOnly && form.elements.outcome) {
+            const show = form.elements.outcome.value === 'proceed';
+            proceedOnly.hidden = !show;
+            for (const input of proceedOnly.querySelectorAll('input, select, textarea')) {
+                input.disabled = !show;
+            }
             const toggle = form.elements.needs_visit;
-            toggle.disabled = visit.hidden;
-            if (visit.hidden) toggle.checked = false;
+            if (toggle && !show) toggle.checked = false;
         }
         for (const item of form.querySelectorAll('[data-other],[data-condition]')) {
+            if (item.closest('[data-proceed-only]')?.hidden) continue;
             const name = item.dataset.other ?? item.dataset.condition;
             const value = item.dataset.equals ?? 'Other';
             const inputs = [...form.querySelectorAll('[name]')].filter((input) => input.name === name);
@@ -45,6 +49,14 @@ for (const form of document.forms) {
         const email = form.elements.namedItem('email');
         const contact = form.elements.namedItem('contact_method');
         if (email && contact) email.required = contact.value === 'Email';
+        const started = form.elements.namedItem('started_on');
+        const completed = form.elements.namedItem('completed_on');
+        if (started && completed && /^\d{4}-\d{2}-\d{2}$/.test(started.value)) {
+            const [y, m, d] = started.value.split('-').map(Number);
+            const next = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+            completed.min = next;
+            if (completed.value && completed.value <= started.value) completed.value = next;
+        }
     };
     form.addEventListener('change', update);
     form.addEventListener('invalid', (event) => {
@@ -306,9 +318,9 @@ for (const button of document.querySelectorAll('[data-copy]')) {
     button.addEventListener('click', async () => {
         try {
             await navigator.clipboard.writeText(button.dataset.copy);
-            button.textContent = 'Reference copied';
+            button.textContent = 'Copied';
         } catch {
-            window.prompt('Copy your reference', button.dataset.copy);
+            window.prompt('Copy', button.dataset.copy);
         }
     });
 }

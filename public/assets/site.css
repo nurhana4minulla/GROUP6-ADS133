@@ -401,9 +401,9 @@ img{display:block;max-width:100%}
 .admin-main .form-control,.admin-main .form-select{border-color:#8398a7}
 .table th{font-size:.78rem;white-space:nowrap;text-transform:uppercase;letter-spacing:.055em}
 .status{display:inline-block;border:1px solid var(--rule);background:#eef4f9;padding:2px 8px;border-radius:12px;font-size:.79rem;white-space:nowrap}
-.status-approved,.status-completed,.status-sent,.status-open{background:#e2f2e8;color:#1d573b}
+.status-approved,.status-booked,.status-completed,.status-sent,.status-open{background:#e2f2e8;color:#1d573b}
 .status-pending,.status-queued,.status-ongoing{background:#fff2d7;color:#634a19}
-.status-declined,.status-failed{background:#f8e6e6;color:#772b32}
+.status-declined,.status-cancelled,.status-failed{background:#f8e6e6;color:#772b32}
 .facts{display:grid;grid-template-columns:minmax(100px,.45fr) 1fr;gap:7px 12px}
 .facts dt,.facts dd{margin:0}
 .facts dd{white-space:pre-wrap}

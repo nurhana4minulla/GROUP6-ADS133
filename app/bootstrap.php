@@ -69,10 +69,21 @@ function date_input(array $data, string $key, bool $time = false, bool $required
 }
 function human_date(string $date): string { return (new DateTimeImmutable($date))->format('M j, Y · g:i A'); }
 function reference_search(?string $query): ?string {
-    // Printed receipts issued before the CRF change must still be searchable.
-    return $query===null ? null : preg_replace('/^PSA-(?=\d{4}-\d+)/i','CRF-',$query);
+    // Receipts issued under the earlier CRF prefix must still be searchable.
+    return $query===null ? null : preg_replace('/^CRF-(?=\d{4}-\d+)/i','PSA-',$query);
 }
-function form_no(array $request): string { return sprintf('CRF-%s-%04d',substr($request['received_at'],0,4),$request['id']); }
+function form_no(array $request): string { return sprintf('PSA-%s-%04d',substr($request['received_at'],0,4),$request['id']); }
+function rebook_url(string $token): string {
+    $base = trim((string)(config()['base_url'] ?? ''));
+    if ($base !== '') return rtrim($base, '/').'/booking.php?rebook='.rawurlencode($token);
+    $host = $_SERVER['HTTP_HOST'] ?? '';
+    if ($host !== '' && preg_match('/^[a-zA-Z0-9.\-:]+$/D', $host)) {
+        $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+        $dir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
+        return "$scheme://$host$dir/booking.php?rebook=".rawurlencode($token);
+    }
+    return 'booking.php?rebook='.rawurlencode($token);
+}
 function redirect(string $to): never { header('Location: '.$to, true, 303); exit; }
 function method(): string { return $_SERVER['REQUEST_METHOD'] ?? 'GET'; }
 function flash(string $message): void { $_SESSION['notice'] = $message; }

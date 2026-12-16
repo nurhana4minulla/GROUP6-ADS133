@@ -5,12 +5,21 @@ require ROOT.'/app/booking.php';
 require ROOT.'/app/content.php';
 require ROOT.'/app/view.php';
 require ROOT.'/app/public-layout.php';
-$error=null;$slots=[];$company=[];
+$error=null;$slots=[];$company=[];$rebook=null;$rebookError=null;
 header('Cache-Control: no-store');
 $confirmation=null;
 if (($_SESSION['receipt_until']??0)<time()) unset($_SESSION['booking_confirmation']);
 if (isset($_GET['receipt']) && method()==='GET') $confirmation=$_SESSION['booking_confirmation']??null;
 $data=method()==='POST'?$_POST:[];
+$rebookToken=method()==='POST'?($_POST['rebook_token']??null):($_GET['rebook']??null);
+if (is_string($rebookToken) && trim($rebookToken)!=='') {
+    $rebookToken=trim($rebookToken);
+    $rebook=rebook_lookup($rebookToken);
+    if (!$rebook && !$confirmation) $rebookError='This rebooking link is invalid or has already been used. You can still book a new appointment below.';
+}
+if (method()==='GET' && $rebook) {
+    $data=rebook_prefill($rebook);
+}
 try {
     if (method()==='POST') {
         check_csrf($data);
@@ -39,24 +48,24 @@ public_header('booking');
 ?>
 <main id="main" class="reading booking">
   <p class="page-context">In-person consultation · Zamboanga City</p>
-  <h1>Book an appointment</h1>
-  <?php notice($error); ?>
+  <h1><?= $rebook?'Rebook your appointment':'Book an appointment' ?></h1>
+  <?php notice($error ?? $rebookError); ?>
   <?php if ($confirmation): ?>
     <section class="confirmation" role="status">
-      <p class="page-context">Request received</p><h2><?= e($confirmation['form_number']) ?></h2>
-      <p>Requested appointment: <strong><?= e(human_date($confirmation['starts_at'])) ?> PHT</strong></p>
-      <p>Received <?= e(human_date($confirmation['received_at'])) ?> PHT. Keep your form number. Our team will review your request and contact you once approved.</p>
+      <p class="page-context">Appointment booked</p><h2><?= e($confirmation['form_number']) ?></h2>
+      <p>Confirmed appointment: <strong><?= e(human_date($confirmation['starts_at'])) ?> PHT</strong></p>
+      <?php if (!empty($confirmation['rescheduled_from_form'])): ?>
+        <p>Rebooked from cancelled appointment <strong><?= e($confirmation['rescheduled_from_form']) ?></strong>.</p>
+      <?php endif; ?>
+      <p>Received <?= e(human_date($confirmation['received_at'])) ?> PHT. Keep your reference code. An automated <?= ($confirmation['contact_method']??'')==='Viber'?'Viber':'SMS' ?> booking confirmation and day-before reminder have been scheduled.</p>
       <div class="admin-actions my-3 no-print">
         <button hidden type="button" class="btn btn-outline-primary" data-copy="<?= e($confirmation['form_number']) ?>">Copy reference</button>
         <button type="button" class="btn btn-outline-primary" data-print>Print / Save receipt</button>
       </div>
       <?php if (!empty($current)): ?>
         <p>Current status <?php badge($current['status']); ?></p>
-        <?php if (in_array($current['status'],['pending','approved'],true) && $current['starts_at']!==$confirmation['starts_at']): ?>
-          <p>Updated appointment <strong><?= e(human_date($current['starts_at'])) ?> PHT</strong></p>
-        <?php endif; ?>
       <?php endif; ?>
-      <p class="small">This receipt is available in this browser for 30 minutes or until your next request.</p>
+      <p class="small">This receipt is available in this browser for 30 minutes or until your next booking.</p>
       <div class="admin-actions no-print">
         <a href="booking.php?receipt=1">Refresh status</a>
         <a href="index.php">Return to the company website ↗</a>
@@ -65,9 +74,17 @@ public_header('booking');
   <?php elseif (!$slots): ?>
     <p class="lede">There are no appointment times available online right now. <a href="index.php?page=contact">Contact our team</a> to discuss your project.</p>
   <?php else: ?>
-  <p class="lede">Choose an available time for an in-person consultation in Zamboanga City. We’ll confirm the appointment after reviewing your request. Automated updates use SMS unless you select Viber.</p>
+  <?php if ($rebook): ?>
+    <div class="alert alert-info" role="status">
+      <strong>Rebooking <?= e($rebook['form_number']) ?></strong> (originally <?= e(human_date($rebook['starts_at'])) ?> PHT).
+      <?php if (!empty($rebook['cancellation_reason'])): ?> Reason: <?= e($rebook['cancellation_reason']) ?>.<?php endif; ?>
+      Your previous information has been filled in below—just select a new date and time.
+    </div>
+  <?php endif; ?>
+  <p class="lede">Choose an available time for an in-person consultation in Zamboanga City. Your slot is immediately booked upon submission, and automated confirmations and reminders are sent via SMS unless you select Viber.</p>
   <form method="post" class="stack booking-form">
     <?= csrf_input() ?>
+    <?php if ($rebook): ?><input type="hidden" name="rebook_token" value="<?= e($rebook['rebook_token']) ?>"><?php endif; ?>
     <div class="honeypot" aria-hidden="true"><label>Website <input name="website" tabindex="-1" autocomplete="off"></label></div>
     <?php $dates=[]; foreach($slots as $slot) $dates[substr($slot['starts_at'],0,10)][]=$slot; ?>
     <fieldset class="form-section"><legend><span class="step-number" aria-hidden="true">01</span> Appointment time</legend>
@@ -101,7 +118,7 @@ public_header('booking');
       other_field('nature_other','nature',$data);
       input('Project name (optional)','project_name',$data['project_name']??'','text',false,200); ?>
     </div><?php textarea('Tell us about the project (optional)','notes',$data['notes']??''); ?></fieldset>
-    <details class="form-section" <?= array_intersect(array_keys($data),['pool_type','features','facilities','shape']) && $error?'open':'' ?>>
+    <details class="form-section" <?= ($rebook && ($rebook['pool'] || $rebook['features'] || $rebook['facilities'])) || (array_intersect(array_keys($data),['pool_type','features','facilities','shape']) && $error)?'open':'' ?>>
       <summary><span class="step-number" aria-hidden="true">04</span> Optional pool and site details</summary>
       <div class="form-grid">
         <?php select_field('Pool type','pool_type',POOL_TYPES,$data['pool_type']??''); other_field('pool_other','pool_type',$data);
@@ -111,8 +128,8 @@ public_header('booking');
       <?php check_group('Pool features','features',FEATURES,$data); other_field('feature_other','features[]',$data);
       check_group('Existing facilities','facilities',FACILITIES,$data); other_field('facility_other','facilities[]',$data); ?>
     </details>
-    <p class="small text-secondary">We use the details you provide to review your request and contact you about your appointment and project.</p>
-    <div><?php button('Submit appointment request ↗'); ?></div>
+    <p class="small text-secondary">We use the details you provide to confirm your appointment and send updates about your project.</p>
+    <div><?php button($rebook?'Confirm new appointment ↗':'Book appointment ↗'); ?></div>
   </form>
   <?php endif; ?>
 </main>

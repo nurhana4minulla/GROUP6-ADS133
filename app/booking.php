@@ -9,7 +9,7 @@ const SHAPES = ['Rectangular','L-Shape','Freeform','Custom','Other'];
 const FEATURES = ['Jacuzzi / Spa','Kiddie Pool','Waterfall','Water Curtain','Fountain','Pool Lighting','Pool Heating','Automatic Pool Cover','Salt Chlorination','Filtration System','Automatic Dosing System','Other'];
 const FACILITIES = ['None','Existing Pool','Existing Water System','Existing Electrical System','Existing Pump Room','Existing Plumbing','Other'];
 const ACCESS = ['Easily Accessible','Limited Access','Difficult Access'];
-const EVENTS = ['confirmation','cancelled','rescheduled','appointment_reminder','site_reminder','ongoing','completed'];
+const EVENTS = ['confirmation','cancelled','appointment_reminder','site_reminder','ongoing','completed'];
 
 function availability(): array {
     return rows("SELECT s.id,s.starts_at FROM slots s LEFT JOIN requests r ON r.active_slot=s.id
@@ -26,8 +26,56 @@ function dimension(array $data, string $key): ?string {
     if ($value !== null && (!preg_match('/^\d{1,5}(\.\d{1,2})?$/D',$value) || (float)$value <= 0)) fail('Pool measurements must be positive numbers in metres.');
     return $value;
 }
+function rebook_lookup(string $token): ?array {
+    if (!preg_match('/^[a-f0-9]{32,64}$/D',$token)) return null;
+    $row = one("SELECT id FROM requests WHERE rebook_token=? AND status='cancelled' AND rebook_token_used_at IS NULL",[$token]);
+    if (!$row || one('SELECT id FROM requests WHERE rescheduled_from_id=?',[$row['id']])) return null;
+    return request_detail((int)$row['id']);
+}
+function rebook_prefill(array $original): array {
+    $pool = $original['pool'] ?? [];
+    $features = array_column($original['features'] ?? [],'feature');
+    $featureOther = array_column($original['features'] ?? [],'other_detail','feature')['Other'] ?? null;
+    $facilities = array_column($original['facilities'] ?? [],'facility');
+    $facilityOther = array_column($original['facilities'] ?? [],'other_detail','facility')['Other'] ?? null;
+    return [
+        'client_kind'=>$original['client_kind'],
+        'client_name'=>$original['client_name'],
+        'contact_person'=>$original['contact_person'],
+        'mobile'=>$original['mobile'],
+        'contact_method'=>$original['contact_method'],
+        'contact_other'=>$original['contact_other'],
+        'email'=>$original['email'],
+        'site_area'=>$original['site_area'],
+        'project_name'=>$original['project_name'],
+        'project_type'=>$original['project_type'],
+        'project_other'=>$original['project_other'],
+        'nature'=>$original['nature'],
+        'nature_other'=>$original['nature_other'],
+        'notes'=>$original['notes'],
+        'pool_type'=>$pool['pool_type'] ?? null,
+        'pool_other'=>$pool['type_other'] ?? null,
+        'shape'=>$pool['shape'] ?? null,
+        'shape_other'=>$pool['shape_other'] ?? null,
+        'length_m'=>$pool['length_m'] ?? null,
+        'width_m'=>$pool['width_m'] ?? null,
+        'depth_m'=>$pool['depth_m'] ?? null,
+        'features'=>$features,
+        'feature_other'=>$featureOther,
+        'facilities'=>$facilities,
+        'facility_other'=>$facilityOther,
+    ];
+}
 function submit_request(array $data): array {
     if (field($data,'website') !== null) fail('Request rejected.');
+    $rebookToken = field($data,'rebook_token',64);
+    if ($rebookToken !== null) {
+        $original = rebook_lookup($rebookToken);
+        if (!$original) fail('This rebooking link is invalid or has already been used.',409);
+        foreach (rebook_prefill($original) as $k=>$v) {
+            if (!array_key_exists($k,$data) && $v !== null) $data[$k] = $v;
+        }
+    }
     $slot = id($data['slot_id'] ?? null);
     $name = field($data,'client_name',160,true);
     $kind = choice($data,'client_kind',['individual','company']);
@@ -57,33 +105,54 @@ function submit_request(array $data): array {
     $featureOther = in_array('Other',$features,true) ? field($data,'feature_other',160,true) : null;
     $facilityOther = in_array('Other',$facilities,true) ? field($data,'facility_other',160,true) : null;
     rate('booking-phone',$mobile,5);
-    return tx(function () use ($slot,$name,$kind,$person,$mobile,$email,$contact,$contactOther,$site,$project,$type,$typeOther,$nature,$natureOther,$notes,$poolData,$features,$facilities,$featureOther,$facilityOther) {
+    return tx(function () use ($rebookToken,$slot,$name,$kind,$person,$mobile,$email,$contact,$contactOther,$site,$project,$type,$typeOther,$nature,$natureOther,$notes,$poolData,$features,$facilities,$featureOther,$facilityOther) {
+        $rescheduledFromId = null;
+        $rescheduledFromForm = null;
+        if ($rebookToken !== null) {
+            $orig = one("SELECT id,received_at,status,rebook_token_used_at FROM requests WHERE rebook_token=? FOR UPDATE",[$rebookToken]);
+            if (!$orig || $orig['status']!=='cancelled' || $orig['rebook_token_used_at']!==null ||
+                one('SELECT id FROM requests WHERE rescheduled_from_id=? FOR UPDATE',[$orig['id']]))
+                fail('This rebooking link is invalid or has already been used.',409);
+            $rescheduledFromId = (int)$orig['id'];
+            $rescheduledFromForm = form_no($orig);
+        }
         $time = one('SELECT starts_at FROM slots WHERE id=? AND is_open=1 AND starts_at>NOW() FOR UPDATE',[$slot]);
         if (!$time || one('SELECT id FROM requests WHERE active_slot=?',[$slot])) fail('That appointment time is no longer available. Choose another time.',409);
-        run('INSERT INTO requests(slot_id,client_name,client_kind,contact_person,mobile,email,contact_method,contact_other,site_area,project_name,project_type,project_other,nature,nature_other,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-            [$slot,$name,$kind,$person,$mobile,$email,$contact,$contactOther,$site,$project,$type,$typeOther,$nature,$natureOther,$notes]);
+        run("INSERT INTO requests(slot_id,status,rescheduled_from_id,client_name,client_kind,contact_person,mobile,email,contact_method,contact_other,site_area,project_name,project_type,project_other,nature,nature_other,notes) VALUES (?,'booked',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [$slot,$rescheduledFromId,$name,$kind,$person,$mobile,$email,$contact,$contactOther,$site,$project,$type,$typeOther,$nature,$natureOther,$notes]);
         $requestId = (int)db()->lastInsertId();
         if (array_filter($poolData,static fn($v)=>$v!==null)) run('INSERT INTO pool_details VALUES (?,?,?,?,?,?,?,?)',[$requestId,...$poolData]);
         foreach ($features as $v) run('INSERT INTO request_features VALUES (?,?,?)',[$requestId,$v,$v==='Other'?$featureOther:null]);
         foreach ($facilities as $v) run('INSERT INTO request_facilities VALUES (?,?,?)',[$requestId,$v,$v==='Other'?$facilityOther:null]);
-        $request = one('SELECT id,received_at,status FROM requests WHERE id=?',[$requestId]);
-        return $request + $time + ['form_number'=>form_no($request)];
+        if ($rescheduledFromId !== null) {
+            run('UPDATE requests SET rebook_token=NULL,rebook_token_used_at=NOW() WHERE id=?',[$rescheduledFromId]);
+        }
+        $request = one('SELECT * FROM requests WHERE id=?',[$requestId]) + $time;
+        schedule_message($request,'confirmation');
+        schedule_message($request,'appointment_reminder',$time['starts_at']);
+        return [
+            'id'=>(int)$request['id'],
+            'received_at'=>$request['received_at'],
+            'status'=>$request['status'],
+            'starts_at'=>$time['starts_at'],
+            'form_number'=>form_no($request),
+            'rescheduled_from_id'=>$rescheduledFromId,
+            'rescheduled_from_form'=>$rescheduledFromForm,
+            'contact_method'=>$request['contact_method'],
+        ];
     });
 }
 function request_list(array $filter,bool $extra=false): array {
-    $sql = 'SELECT r.*,s.starts_at,m.outcome,v.starts_at AS visit,p.status AS project_status FROM requests r JOIN slots s ON s.id=r.slot_id
-        LEFT JOIN meetings m ON m.request_id=r.id LEFT JOIN site_visits v ON v.request_id=r.id LEFT JOIN projects p ON p.request_id=r.id WHERE 1=1';
+    $sql = "SELECT r.*,s.starts_at,m.outcome,v.starts_at AS visit,p.status AS project_status FROM requests r JOIN slots s ON s.id=r.slot_id
+        LEFT JOIN meetings m ON m.request_id=r.id LEFT JOIN site_visits v ON v.request_id=r.id LEFT JOIN projects p ON p.request_id=r.id
+        WHERE r.status='booked' AND p.request_id IS NULL AND (m.outcome IS NULL OR m.outcome<>'inquiry')";
     $params = [];
     if (($filter['unmet']??false)===true) $sql.=' AND m.request_id IS NULL';
     if ($q = reference_search(field($filter,'q',100))) {
-        $sql .= " AND (CONCAT('CRF-',YEAR(r.received_at),'-',LPAD(r.id,GREATEST(4,LENGTH(r.id)),'0')) LIKE ? OR r.client_name LIKE ?)";
+        $sql .= " AND (CONCAT('PSA-',YEAR(r.received_at),'-',LPAD(r.id,GREATEST(4,LENGTH(r.id)),'0')) LIKE ? OR r.client_name LIKE ?)";
         $params[] = '%'.$q.'%'; $params[] = '%'.$q.'%';
     }
     if ($date = date_input($filter,'date',false,false)) { $sql .= ' AND r.received_at>=? AND r.received_at<DATE_ADD(?,INTERVAL 1 DAY)'; array_push($params,$date,$date); }
-    if ($status = choice($filter,'status',['pending','approved','declined','inquiry','expired','cancelled'],false)) {
-        $sql .= $status === 'inquiry' ? " AND m.outcome='inquiry'" : ' AND r.status=?';
-        if ($status !== 'inquiry') $params[]=$status;
-    }
     if ($period = choice($filter,'period',['upcoming','past','today'],false)) {
         $sql .= match($period) {
             'today'=>' AND s.starts_at>=CURDATE() AND s.starts_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)',
@@ -94,14 +163,51 @@ function request_list(array $filter,bool $extra=false): array {
     $offset = 50*($page-1);
     return rows($sql.' ORDER BY '.($period==='upcoming'?'s.starts_at ASC':'r.received_at DESC').",r.id DESC LIMIT ".($extra?51:50)." OFFSET $offset",$params);
 }
+function history_list(array $filter,bool $extra=false): array {
+    $sql = "SELECT r.*,s.starts_at,m.outcome,v.starts_at AS visit,p.status AS project_status,
+        rebook.id AS rebooked_id,rebook.received_at AS rebooked_received_at
+        FROM requests r JOIN slots s ON s.id=r.slot_id
+        LEFT JOIN meetings m ON m.request_id=r.id
+        LEFT JOIN site_visits v ON v.request_id=r.id
+        LEFT JOIN projects p ON p.request_id=r.id
+        LEFT JOIN requests rebook ON rebook.rescheduled_from_id=r.id
+        WHERE (r.status='cancelled' OR m.outcome='inquiry' OR p.request_id IS NOT NULL)";
+    $params = [];
+    if ($q = reference_search(field($filter,'q',100))) {
+        $sql .= " AND (CONCAT('PSA-',YEAR(r.received_at),'-',LPAD(r.id,GREATEST(4,LENGTH(r.id)),'0')) LIKE ? OR r.client_name LIKE ?)";
+        $params[] = '%'.$q.'%'; $params[] = '%'.$q.'%';
+    }
+    if ($date = date_input($filter,'date',false,false)) { $sql .= ' AND r.received_at>=? AND r.received_at<DATE_ADD(?,INTERVAL 1 DAY)'; array_push($params,$date,$date); }
+    if ($outcome = choice($filter,'outcome',['cancelled','inquiry','project'],false)) {
+        $sql .= match($outcome) {
+            'cancelled'=>" AND r.status='cancelled'",
+            'inquiry'=>" AND m.outcome='inquiry'",
+            'project'=>' AND p.request_id IS NOT NULL',
+        };
+    }
+    if ($period = choice($filter,'period',['upcoming','past','today'],false)) {
+        $sql .= match($period) {
+            'today'=>' AND s.starts_at>=CURDATE() AND s.starts_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)',
+            'upcoming'=>' AND s.starts_at>=NOW()', default=>' AND s.starts_at<NOW()'
+        };
+    }
+    $page = max(1,min(10000,(int)($filter['page'] ?? 1)));
+    $offset = 50*($page-1);
+    return rows($sql." ORDER BY r.received_at DESC,r.id DESC LIMIT ".($extra?51:50)." OFFSET $offset",$params);
+}
 function request_detail(int $id): array {
     $request = one('SELECT r.*,s.starts_at FROM requests r JOIN slots s ON s.id=r.slot_id WHERE r.id=?',[$id]);
     if (!$request) fail('Request not found.',404);
+    $from = $request['rescheduled_from_id'] ? one('SELECT r.id,r.received_at,s.starts_at FROM requests r JOIN slots s ON s.id=r.slot_id WHERE r.id=?',[$request['rescheduled_from_id']]) : null;
+    if ($from) $from['form_number'] = form_no($from);
+    $to = one('SELECT r.id,r.received_at,r.status,s.starts_at FROM requests r JOIN slots s ON s.id=r.slot_id WHERE r.rescheduled_from_id=?',[$id]);
+    if ($to) $to['form_number'] = form_no($to);
     return $request + ['form_number'=>form_no($request),'pool'=>one('SELECT * FROM pool_details WHERE request_id=?',[$id]),
         'features'=>rows('SELECT feature,other_detail FROM request_features WHERE request_id=? ORDER BY feature',[$id]),
         'facilities'=>rows('SELECT facility,other_detail FROM request_facilities WHERE request_id=? ORDER BY facility',[$id]),
         'meeting'=>one('SELECT m.*,v.starts_at AS visit FROM meetings m LEFT JOIN site_visits v ON v.request_id=m.request_id WHERE m.request_id=?',[$id]),
-        'project'=>one('SELECT * FROM projects WHERE request_id=?',[$id])];
+        'project'=>one('SELECT * FROM projects WHERE request_id=?',[$id]),
+        'rescheduled_from'=>$from,'rebooked_to'=>$to];
 }
 function schedule_message(array $request, string $event, ?string $date = null): void {
     $due = new DateTimeImmutable();
@@ -113,11 +219,16 @@ function schedule_message(array $request, string $event, ?string $date = null): 
         $expires = $when->setTime(0,0)->format('Y-m-d H:i:s');
     }
     $template = one('SELECT body FROM message_templates WHERE event=?',[$event])['body'];
-    $body = strtr($template,['{form}'=>form_no($request),'{appointment}'=>human_date($request['starts_at']),'{visit}'=>$date ? human_date($date) : '']);
-    if (mb_strlen($body)>600) fail('The resulting message is too long. Shorten its template.');
+    $body = strtr($template,[
+        '{form}'=>form_no($request),
+        '{appointment}'=>human_date($request['starts_at']),
+        '{visit}'=>$date ? human_date($date) : '',
+        '{reason}'=>(string)($request['cancellation_reason'] ?? ''),
+        '{rebook_link}'=>!empty($request['rebook_token']) ? rebook_url($request['rebook_token']) : '',
+    ]);
+    if (mb_strlen($body)>1000) fail('The resulting message is too long. Shorten its template.');
     $occurrence=match($event) {
         'site_reminder'=>$date,
-        'rescheduled'=>bin2hex(random_bytes(9)),
         'appointment_reminder'=>$request['starts_at'],
         default=>''
     };
@@ -130,63 +241,37 @@ function schedule_message(array $request, string $event, ?string $date = null): 
         status=IF(status='cancelled','queued',status)",
         [$request['id'],$event,$occurrence,$due->format('Y-m-d H:i:s'),$expires,$request['contact_method']==='Viber'?'viber':'sms',$request['mobile'],$body]);
 }
-function decision(array $user, int $id, string $decision): void {
-    if (!in_array($decision,['approved','declined'],true)) fail('Invalid decision.');
-    tx(function () use ($user,$id,$decision) {
-        $record = one('SELECT slot_id FROM requests WHERE id=?',[$id]);
-        if (!$record) fail('Request not found.',404);
-        $slot = one('SELECT starts_at FROM slots WHERE id=? FOR UPDATE',[$record['slot_id']]);
-        $request = one('SELECT * FROM requests WHERE id=? FOR UPDATE',[$id]) + $slot;
-        if ($request['status'] !== 'pending') fail('This request already has a decision.',409);
-        if ($decision==='approved' && $request['starts_at'] <= date('Y-m-d H:i:s')) fail('This appointment time has passed.',409);
-        run('UPDATE requests SET status=? WHERE id=?',[$decision,$id]);
-        if ($decision === 'approved') {
-            schedule_message($request,'confirmation');
-            schedule_message($request,'appointment_reminder',$request['starts_at']);
-        }
-        audit($user,$decision,form_no($request));
-    });
-}
 // Never replace a queued notification while a worker is already delivering it.
 function retire_appointment_messages(int $id): void {
     $messages=rows("SELECT status FROM messages WHERE request_id=? AND event IN
-        ('confirmation','rescheduled','appointment_reminder') AND status IN ('queued','sending') FOR UPDATE",[$id]);
+        ('confirmation','appointment_reminder') AND status IN ('queued','sending') FOR UPDATE",[$id]);
     if (in_array('sending',array_column($messages,'status'),true)) fail('A notification is being sent. Try again shortly.',409);
     run("UPDATE messages SET status='cancelled',processed_at=NOW() WHERE request_id=?
-        AND event IN ('confirmation','rescheduled','appointment_reminder') AND status='queued'",[$id]);
+        AND event IN ('confirmation','appointment_reminder') AND status='queued'",[$id]);
 }
-function change_appointment(array $user,int $id,string $action,array $data): void {
-    $destination=$action==='reschedule'?id($data['slot_id']??null):null;
-    $reason=$destination?null:field($data,'reason',255,true);
-    tx(function () use ($user,$id,$destination,$reason,$data) {
+function cancel_appointment(array $user,int $id,array $data): void {
+    $reason=field($data,'reason',255,true);
+    $slotAction=choice($data,'slot_action',['release','block'],false)??'release';
+    tx(function () use ($user,$id,$reason,$slotAction,$data) {
         $current=one('SELECT slot_id FROM requests WHERE id=?',[$id]);
         if (!$current) fail('Request not found.',404);
         $old=(int)$current['slot_id'];
         if (isset($data['previous_slot']) && id($data['previous_slot'])!==$old) fail('Appointment changed. Refresh this page.',409);
-        // Acquire both slots in the same order for concurrent transfers.
-        $slots=array_column(rows('SELECT * FROM slots WHERE id IN (?,?) ORDER BY id FOR UPDATE',[$old,$destination]),null,'id');
+        $slot=one('SELECT * FROM slots WHERE id=? FOR UPDATE',[$old]);
         $request=one('SELECT * FROM requests WHERE id=? FOR UPDATE',[$id]);
-        if ((int)$request['slot_id']!==$old || $request['status']!=='approved' ||
+        if ((int)$request['slot_id']!==$old || $request['status']!=='booked' ||
             one('SELECT request_id FROM meetings WHERE request_id=? FOR UPDATE',[$id]))
-            fail('Only approved appointments without a recorded meeting can change.',409);
-        $request['starts_at']=$slots[$old]['starts_at'];
+            fail('Only booked appointments without a recorded meeting can be cancelled.',409);
+        $request['starts_at']=$slot['starts_at'];
         retire_appointment_messages($id);
-        $target=form_no($request).' '.$request['starts_at'];
-        if ($destination) {
-            $slot=$slots[$destination]??null;
-            if (!$slot || !$slot['is_open'] || $slot['starts_at']<=date('Y-m-d H:i:s') ||
-                one('SELECT id FROM requests WHERE active_slot=? FOR UPDATE',[$destination]))
-                fail('Choose an available future slot.',409);
-            run('UPDATE requests SET slot_id=? WHERE id=?',[$destination,$id]);
-            $request['starts_at']=$slot['starts_at'];
-            schedule_message($request,'rescheduled');
-            schedule_message($request,'appointment_reminder',$request['starts_at']);
-            audit($user,'reschedule',$target.' to '.$request['starts_at']);
-        } else {
-            run("UPDATE requests SET status='cancelled',cancellation_reason=? WHERE id=?",[$reason,$id]);
-            schedule_message($request,'cancelled');
-            audit($user,'cancel appointment',$target);
-        }
+        $token=bin2hex(random_bytes(24));
+        run("UPDATE requests SET status='cancelled',cancellation_reason=?,rebook_token=?,rebook_token_used_at=NULL WHERE id=?",[$reason,$token,$id]);
+        if ($slotAction==='block') run('UPDATE slots SET is_open=0 WHERE id=?',[$old]);
+        $request['status']='cancelled';
+        $request['cancellation_reason']=$reason;
+        $request['rebook_token']=$token;
+        schedule_message($request,'cancelled');
+        audit($user,'cancel appointment',form_no($request).' '.$request['starts_at'].($slotAction==='block'?' (slot blocked)':' (slot released)'));
     });
 }
 function save_slot(array $user, array $data, ?int $id): int {
@@ -240,27 +325,25 @@ function create_slot_series(array $user,array $data): int {
 }
 function record_meeting(array $user,int $id,array $data): void {
     $outcome = choice($data,'outcome',['proceed','inquiry']);
-    $access = choice($data,'accessibility',ACCESS,false);
-    $address = field($data,'full_address',255);
+    $access = $outcome==='proceed' ? choice($data,'accessibility',ACCESS,false) : null;
+    $address = $outcome==='proceed' ? field($data,'full_address',255) : null;
     $notes = field($data,'meeting_notes',3000);
-    $early=($data['met_early']??'')==='1';
     $needsVisit = ($data['needs_visit'] ?? '') === '1';
     $visit = $needsVisit && $outcome==='proceed' ? date_input($data,'visit',true) : null;
     $facilities=null;
     $facilityOther=null;
-    if (($data['update_facilities']??'')==='1') {
+    if ($outcome==='proceed' && ($data['update_facilities']??'')==='1') {
         $facilities=options_input($data,'facilities',FACILITIES);
         if (in_array('None',$facilities,true) && count($facilities)>1) fail('Choose “None” by itself for existing facilities.');
         if (in_array('Other',$facilities,true)) $facilityOther=field($data,'facility_other',160,true);
     }
-    tx(function () use ($user,$id,$outcome,$access,$address,$notes,$visit,$facilities,$facilityOther,$early) {
+    tx(function () use ($user,$id,$outcome,$access,$address,$notes,$visit,$facilities,$facilityOther) {
         $locked = one('SELECT status FROM requests WHERE id=? FOR UPDATE',[$id]);
-        if (!$locked || $locked['status'] !== 'approved') fail('Approve the appointment before recording its meeting.',409);
+        if (!$locked || $locked['status'] !== 'booked') fail('Only booked appointments can record a meeting.',409);
         $request = request_detail($id);
-        if (($request['project']['status']??null)==='ongoing')
-            fail('While the project is ongoing, make changes under Update project.',409);
+        if (!empty($request['project']))
+            fail('Meeting details are locked once a project has been created.',409);
         if (!$request['meeting']) {
-            if ($request['starts_at']>date('Y-m-d H:i:s') && !$early) fail('Confirm the meeting has already taken place.',409);
             retire_appointment_messages($id);
         }
         if ($visit && ($request['project']['status']??null)==='completed' && $visit!==($request['meeting']['visit']??null))
@@ -295,24 +378,41 @@ function record_meeting(array $user,int $id,array $data): void {
     });
 }
 function save_project(array $user,int $id,array $data): void {
-    $status=choice($data,'project_status',['ongoing','completed']);
-    $started=date_input($data,'started_on');
-    $completed=$status==='completed'?date_input($data,'completed_on'):null;
-    if ($completed && $completed<$started) fail('Completion cannot be earlier than the start date.');
     $notes=field($data,'project_notes',3000);
     $cancelVisit=($data['cancel_visit']??'')==='1';
     $visitReason=$cancelVisit?field($data,'visit_reason',255,true):null;
-    tx(function () use ($user,$id,$status,$started,$completed,$notes,$visitReason) {
+    tx(function () use ($user,$id,$data,$notes,$visitReason) {
         if (!one('SELECT id FROM requests WHERE id=? FOR UPDATE',[$id])) fail('Request not found.',404);
         $request=request_detail($id);
-        if ($request['status']!=='approved' || ($request['meeting']['outcome']??null)!=='proceed') fail('Record a proceeding meeting first.',409);
-        $meetingDay=substr($request['meeting']['recorded_at'],0,10);
-        $today=date('Y-m-d');
-        if ($started<$meetingDay || $started>$today || ($completed && $completed>$today))
-            fail('Use dates from the recorded meeting through today.');
+        if ($request['status']!=='booked' || ($request['meeting']['outcome']??null)!=='proceed') fail('Record a proceeding meeting first.',409);
+        $previous=$request['project']['status']??null;
+        if ($previous==='completed') {
+            if (isset($data['project_status']) && $data['project_status']!=='' && $data['project_status']!=='completed')
+                fail('A completed project cannot change status.',409);
+            if ((isset($data['started_on']) && $data['started_on']!=='' && $data['started_on']!==$request['project']['started_on']) ||
+                (isset($data['completed_on']) && $data['completed_on']!=='' && $data['completed_on']!==$request['project']['completed_on']))
+                fail('Dates on a completed project are locked. You can only update project notes.',409);
+            if ($visitReason!==null) fail('There is no future site visit to cancel.',409);
+            run('UPDATE projects SET notes=? WHERE request_id=?',[$notes,$id]);
+            audit($user,'update project notes',form_no($request));
+            return;
+        }
+        $status=choice($data,'project_status',['ongoing','completed']);
+        if ($previous==='ongoing') {
+            if (isset($data['started_on']) && $data['started_on']!=='' && $data['started_on']!==$request['project']['started_on'])
+                fail('Start date cannot be changed once the project has been created.',409);
+            $started=$request['project']['started_on'];
+        } else {
+            $started=date_input($data,'started_on');
+            $meetingDay=substr($request['meeting']['recorded_at'],0,10);
+            if ($started<$meetingDay)
+                fail('Start date cannot be earlier than the recorded meeting day.');
+        }
+        $completed=$status==='completed'?date_input($data,'completed_on'):null;
+        if ($completed && $completed<=$started) fail('Completion date must be after the start date.');
         $visit=$request['meeting']['visit']??null;
         if ($visitReason!==null) {
-            if (!$visit || ($request['project']['status']??null)!=='ongoing' || $visit<=date('Y-m-d H:i:s'))
+            if (!$visit || $previous!=='ongoing' || $visit<=date('Y-m-d H:i:s'))
                 fail('There is no future site visit to cancel.',409);
             $reminder=one("SELECT status FROM messages WHERE request_id=? AND event='site_reminder' AND occurrence=? FOR UPDATE",[$id,$visit]);
             if (($reminder['status']??null)==='sending') fail('The site visit reminder is being sent. Try again shortly.',409);
@@ -324,10 +424,14 @@ function save_project(array $user,int $id,array $data): void {
             audit($user,'cancel site visit',form_no($request).' '.$visit);
             $visit=null;
         }
-        if ($completed && $visit && ($visit>date('Y-m-d H:i:s') || $completed<substr($visit,0,10)))
-            fail('Resolve the scheduled site visit before completing this project.',409);
-        $previous=$request['project']['status']??null;
-        if ((!$previous && $status!=='ongoing') || ($previous==='completed' && $status!=='completed')) fail('A project starts as ongoing and can then be completed.',409);
+        if ($completed && $visit && $completed<substr($visit,0,10))
+            fail('Completion date cannot be earlier than the scheduled site visit ('.substr($visit,0,10).').');
+        if ($status==='completed' && $visit) {
+            $reminder=one("SELECT status FROM messages WHERE request_id=? AND event='site_reminder' AND occurrence=? FOR UPDATE",[$id,$visit]);
+            if (($reminder['status']??null)==='sending') fail('The site visit reminder is being sent. Try again shortly.',409);
+            run("UPDATE messages SET status='cancelled',processed_at=NOW() WHERE request_id=? AND event='site_reminder' AND status='queued'",[$id]);
+        }
+        if (!$previous && $status!=='ongoing') fail('A project starts as ongoing and can then be completed.',409);
         run('INSERT INTO projects(request_id,status,started_on,completed_on,notes) VALUES (?,?,?,?,?)
             ON DUPLICATE KEY UPDATE status=VALUES(status),started_on=VALUES(started_on),completed_on=VALUES(completed_on),notes=VALUES(notes)',[$id,$status,$started,$completed,$notes]);
         if ($previous!==$status) schedule_message($request,$status);

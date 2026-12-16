@@ -27,6 +27,9 @@ erDiagram
         datetime received_at
         string status
         string cancellation_reason
+        string rebook_token UK
+        datetime rebook_token_used_at
+        int rescheduled_from_id FK,UK
         int active_slot UK "generated and nullable"
         string client_name
         string client_kind
@@ -117,7 +120,7 @@ The physical schema is in [schema.sql](../database/schema.sql). Setup also appli
 | setup_state | name | Records installation steps and the latest message worker run in updated_at |
 | admins | id | email |
 | slots | id | starts_at |
-| requests | id | slot_id → slots, restrict. active_slot is a nullable conditional unique constraint |
+| requests | id | slot_id → slots (restrict); rescheduled_from_id → requests (set null, unique); rebook_token (unique); active_slot is a nullable conditional unique constraint |
 | pool_details | request_id | request_id → requests, cascade |
 | request_features | request_id, feature | request_id → requests, cascade |
 | request_facilities | request_id, facility | request_id → requests, cascade |
@@ -132,7 +135,7 @@ The physical schema is in [schema.sql](../database/schema.sql). Setup also appli
 | reset_tokens | token_hash | admin_id → admins, cascade |
 | rate_limits | scope, subject, bucket | subject is a hash of an account, number or IP |
 
-Pending and approved requests claim the unique active slot. Declined, cancelled and expired requests retain the historical slot ID with a null active claim. Rescheduling locks both slots, transfers the claim, records both times in activity and replaces queued appointment notifications in the same transaction. A meeting closes the rescheduling window. CRF numbers derive from receipt year and request ID. Account access changes increment session_version and revoke reset codes.
+Booked appointments claim the unique active slot immediately upon client submission and queue confirmation and day-before reminder messages in the same transaction. Emergency cancellation updates status to `cancelled` (clearing `active_slot` to release the slot, or also closing `slots.is_open` when blocked), generates a one-time `rebook_token`, and queues a cancellation message containing the reason and rebooking link. Rebooking creates a new `booked` record with a new `PSA-` reference code linked via `rescheduled_from_id`, expires the token, locks the new slot, and queues fresh messages. A recorded meeting closes the cancellation window. PSA reference codes derive from receipt year and request ID. Account access changes increment `session_version` and revoke reset codes.
 
 ## Normalization walkthrough
 
@@ -142,4 +145,4 @@ Pending and approved requests claim the unique active slot. Declined, cancelled 
 4. **3NF.** Remove transitive dependencies such as `request_id → slot_id → starts_at`, `message_id → event → template_body`, and `activity_id → admin_id → admin_email`. Store the authoritative slot time, current template and account email in their respective tables. Separate optional meeting, visit and project facts by lifecycle. A message’s rendered body and recipient are historical snapshots captured at queue time. A change to a template leaves earlier log entries intact.
 5. **BCNF and 4NF.** The ordinary business determinants are keys. Examples are `slots.id ↔ slots.starts_at`, `content.id ↔ (kind, slug)`, and `messages.id ↔ (request_id, event, occurrence)`. Request features and facilities are independent multivalued facts: `request_id →→ feature` and `request_id →→ facility`. Separate their relations so the model neither duplicates choices nor requires a Cartesian product. Images are also separate from content metadata. The stored generated `active_slot` is a physical enforcement column, excluded from the logical normal form analysis.
 
-Booking locks the selected slot row before checking for an active request. A database unique constraint provides a second guard against duplicate active requests. Declining changes status so the generated claim becomes null. A slot that staff previously closed stays closed. Approval commits status and message creation together. A unique project key prevents duplicate projects per request. Request numbers are derived from receipt year and the globally increasing request identifier, padded to at least four digits. IDs do not restart each year. Inbox and outbox indexes support their main filters, and the schema keeps previous form and appointment facts for audit and printing.
+Booking locks the selected slot row before checking for an active request. A database unique constraint provides a second guard against duplicate active requests. Cancelling changes status so the generated claim becomes null; admins can either leave the slot open (released) or close it (blocked). Instant booking commits status and confirmation/reminder messages together. A unique project key prevents duplicate projects per request. Reference codes (`PSA-YYYY-NNNN`) are derived from receipt year and the globally increasing request identifier, padded to at least four digits. IDs do not restart each year. Inbox and outbox indexes support their main filters, and the schema keeps previous form and appointment facts for audit and printing.

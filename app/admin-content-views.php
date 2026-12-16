@@ -84,7 +84,8 @@ function cms_screen(): void {
     <?php
 }
 function messages_screen(): void {
-    $templates=rows('SELECT * FROM message_templates ORDER BY event');
+    $placeholders=implode(',',array_fill(0,count(EVENTS),'?'));
+    $templates=rows("SELECT * FROM message_templates WHERE event IN ($placeholders) ORDER BY event",EVENTS);
     $status=choice($_GET,'status',['queued','sending','failed','sent','simulated','cancelled'],false);
     $last=one("SELECT updated_at FROM setup_state WHERE name='message-worker'")['updated_at']??null;
     $date=date_input($_GET,'date',false,false);
@@ -115,10 +116,10 @@ function messages_screen(): void {
       <?php endforeach; ?>
       </tbody></table><?php if(!$messages): ?><p>No matching messages.</p><?php endif; pagination(count($messages)>50); ?></section>
       <section class="panel"><h2>Message templates</h2>
-      <p class="small">Available fields <code>{form}</code>, <code>{appointment}</code>, and <code>{visit}</code> for site visits.</p>
+      <p class="small">Available fields <code>{form}</code>, <code>{appointment}</code>, <code>{visit}</code> (site visits), and <code>{reason}</code> / <code>{rebook_link}</code> (cancellations).</p>
       <?php foreach($templates as $t): ?>
         <?php form_start('template'); ?><input type="hidden" name="event" value="<?= e($t['event']) ?>">
-        <?php textarea(ucfirst(str_replace('_',' ',$t['event'])),'body',$t['body'],500,true); button('Save template','btn-sm btn-outline-primary'); ?>
+        <?php textarea(ucfirst(str_replace('_',' ',$t['event'])),'body',$t['body'],800,true); button('Save template','btn-sm btn-outline-primary'); ?>
         </form><hr>
       <?php endforeach; ?>
       </section>
