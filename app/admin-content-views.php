@@ -2,6 +2,7 @@
 declare(strict_types=1);
 function cms_screen(): void {
     $kind=choice($_GET,'kind',CONTENT_KINDS,false)??'portfolio';
+    $team=$kind==='team';
     $id=isset($_GET['id'])?id($_GET['id']):null;
     $entry=$id?content_entry($kind,$id,true):[];
     $core=core_entry($entry);
@@ -9,15 +10,16 @@ function cms_screen(): void {
     admin_title('Public website / Content management','Website CMS');
     ?>
     <div class="admin-actions mb-3">
-    <?php foreach(['portfolio'=>'Portfolio','service'=>'Services','company'=>'Company information'] as $key=>$label): ?>
+    <?php foreach(['portfolio'=>'Portfolio','service'=>'Services','company'=>'Company information','team'=>'Team portfolios'] as $key=>$label): ?>
       <a class="btn <?= $kind===$key?'btn-primary':'btn-outline-primary' ?>" href="admin.php?tab=cms&amp;kind=<?= e($key) ?>"><?= e($label) ?></a>
     <?php endforeach; ?>
     </div>
     <div class="split">
       <section class="panel table-responsive">
-        <h2><?= e(ucfirst($kind)) ?> entries</h2>
-        <a class="btn btn-outline-primary mb-3" href="?tab=cms&amp;kind=<?= e($kind) ?>#entry-editor">New entry</a>
-        <table class="table"><thead><tr><th scope="col">Title</th><th scope="col">State</th><th scope="col">Order</th></tr></thead>
+        <h2><?= $team?'Team portfolios':e(ucfirst($kind)).' entries' ?></h2>
+        <?php if ($team): ?><p>Published entries appear under Team portfolios on <a href="index.php?page=about#team-portfolios">About Us</a>.</p><?php endif; ?>
+        <a class="btn btn-outline-primary mb-3" href="?tab=cms&amp;kind=<?= e($kind) ?>#entry-editor"><?= $team?'Add team member':'New entry' ?></a>
+        <table class="table"><thead><tr><th scope="col"><?= $team?'Member':'Title' ?></th><th scope="col">State</th><th scope="col">Order</th></tr></thead>
         <tbody><?php foreach($entries as $item): ?>
           <tr><td><a href="admin.php?tab=cms&amp;kind=<?= e($kind) ?>&amp;id=<?= (int)$item['id'] ?>#entry-editor"><?= e($item['title']) ?><br><small>Edit</small></a></td>
           <td><?php badge($item['published']?'published':'draft'); ?></td><td><?= e($item['sort_order']) ?></td></tr>
@@ -25,27 +27,32 @@ function cms_screen(): void {
 
       </section>
       <div class="stack">
-      <section class="panel" id="entry-editor" tabindex="-1"><h2><?= $id?'Edit entry':'Create entry' ?></h2>
+      <section class="panel" id="entry-editor" tabindex="-1"><h2><?= $team?($id?'Edit team member':'Add team member'):($id?'Edit entry':'Create entry') ?></h2>
         <?php if ($id): ?>
           <details class="mb-3"><summary>Preview saved entry</summary>
             <h3><?= e($entry['title']) ?></h3><p><?= nl2br(e($entry['description'])) ?></p>
+            <?php if ($team && !empty($entry['external_url'])): ?><p><a href="<?= e($entry['external_url']) ?>" target="_blank" rel="noopener noreferrer">Open portfolio link ↗</a></p><?php endif; ?>
             <?php foreach($entry['images'] as $image): ?><img class="img-fluid" src="<?= e(image_url($image)) ?>" alt="<?= e($image['alt']) ?>"><?php endforeach; ?>
           </details>
         <?php endif; form_start('content',$id); ?>
         <input type="hidden" name="kind" value="<?= e($kind) ?>">
-        <?php input('Title','title',$entry['title']??'','text',true,180);
-        if ($core): ?>
+        <?php input($team?'Name':'Title','title',$_POST['title']??$entry['title']??'','text',true,180);
+        if ($team):
+            input('Portfolio URL','external_url',$_POST['external_url']??$entry['external_url']??'','url',true,2048);
+        elseif ($core): ?>
           <p>Essential company section · <?= e($entry['slug']) ?></p>
           <input type="hidden" name="slug" value="<?= e($entry['slug']) ?>"><input type="hidden" name="published" value="1">
-        <?php else: input('Slug (lowercase, hyphens allowed)','slug',$entry['slug']??'','text',true,100); endif;
-        textarea('Description','description',$entry['description']??'',10000,true);
+        <?php else:
+            input('Slug (lowercase, hyphens allowed)','slug',$_POST['slug']??$entry['slug']??'','text',true,100);
+        endif;
+        textarea($team?'Short bio (optional)':'Description','description',$_POST['description']??$entry['description']??'',$team?500:10000,!$team);
         if($kind==='portfolio') {
             input('Category','category',$entry['category']??'','text',false,100);
             input('Location','location',$entry['location']??'','text',false,180);
             input('Project date (if known)','project_date',$entry['project_date']??'','date');
         }
-        input('Display order','sort_order',$entry['sort_order']??0,'number',true);
-        if (!$core) select_field('Publication','published',['1'=>'Published','0'=>'Unpublished'],$entry['published']??0,true);
+        input('Display order','sort_order',$_POST['sort_order']??$entry['sort_order']??0,'number',true);
+        if (!$core) select_field('Publication','published',['1'=>'Published','0'=>'Unpublished'],$_POST['published']??$entry['published']??($team?1:0),true);
         button('Save entry'); ?></form>
         <?php if($id && !$core): ?>
           <form method="post" class="mt-3" data-cms-api><?= csrf_input() ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="kind" value="<?= e($kind) ?>">
@@ -54,7 +61,8 @@ function cms_screen(): void {
         <?php endif; ?>
       </section>
       <?php if($id): ?>
-      <section class="panel"><h2>Images</h2>
+      <section class="panel"><h2><?= $team?'Profile photo':'Images' ?></h2>
+        <?php if ($team): ?><p>Optional. About Us displays the first uploaded photo.</p><?php endif; ?>
         <div class="admin-images mb-3"><?php foreach($entry['images'] as $image): ?>
           <div><img src="<?= e(image_url($image)) ?>" alt="<?= e($image['alt']) ?>">
             <p class="small my-1"><?= e($image['alt']) ?></p>

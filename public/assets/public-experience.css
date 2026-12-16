@@ -213,3 +213,49 @@
   .archive-categories { gap: 3px 4px; }
   .archive-categories a { min-height: 44px; padding-inline: 9px; }
 }
+
+/* About Us team portfolios */
+.editorial-page:has(+ .team-section) {
+  min-height: auto;
+  padding-bottom: clamp(28px, 4vw, 52px);
+}
+.team-section {
+  min-height: auto;
+  padding-block: clamp(16px, 3vw, 36px) clamp(56px, 8vw, 108px);
+}
+.team-section > h2 {
+  margin: 0 0 1.5rem;
+  font-size: clamp(1.75rem, 3.6vw, 2.75rem);
+  font-weight: 700;
+  letter-spacing: -.035em;
+  line-height: 1.08;
+}
+.team-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
+.team-member {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 1.5rem;
+  padding: 1.25rem 0;
+  border-bottom: 1px solid var(--rule);
+  scroll-margin-top: 7rem;
+}
+.team-member img { width: 64px; height: 64px; object-fit: cover; background: var(--wash); flex: none; }
+.team-member-copy { flex: 1 1 15rem; min-width: 0; overflow-wrap: anywhere; }
+.team-member h3 {
+  margin: 0;
+  font-size: clamp(1.15rem, 1.8vw, 1.45rem);
+  font-weight: 700;
+  letter-spacing: -.022em;
+  line-height: 1.25;
+}
+.team-member p { margin: .35rem 0 0; max-width: 60ch; color: var(--slate); }
+.team-member a.text-arrow {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 44px;
+  margin-top: 0;
+  font-size: clamp(1rem, 1.35vw, 1.15rem);
+  white-space: nowrap;
+}

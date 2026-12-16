@@ -92,6 +92,27 @@ if (isset($company['hero'])) {
     api('company&id='.$company['hero'],'PATCH',['slug'=>'renamed'],409,'staff');
     api('company&id='.$company['hero'],'PATCH',['published'=>'0'],409,'staff');
 }
+$teamTitle='Team fixture '.bin2hex(random_bytes(4));
+$teamLink='https://example.test/member';
+$teamEntry=['title'=>$teamTitle,'external_url'=>$teamLink,'published'=>'0'];
+api('team','POST',['external_url'=>'mailto:fixture@example.test']+$teamEntry,422,'staff');
+$teamId=api('team','POST',$teamEntry,201,'staff')['data']['id'];
+api('team&id='.$teamId,expect:404);
+api('team&manage=1',expect:401);
+verify(in_array($teamId,array_column(api('team&manage=1',profile:'staff')['data'],'id'),true),'Staff manage team API missed draft');
+$about='index.php?page=about';
+verify(!str_contains(request($about)['html'],$teamTitle),'Unpublished team member is visible');
+api('team&id='.$teamId,'PATCH',['published'=>'1'],200,'staff');
+verify(api('team&id='.$teamId)['data']['external_url']===$teamLink,'Public team API failed for published member');
+$aboutHtml=request($about)['html'];
+verify(str_contains($aboutHtml,'id="team-portfolios"') && str_contains($aboutHtml,'Luis Miguel Alfaro')
+    && str_contains($aboutHtml,'https://ads-portfolio-zocw.netlify.app/'),'Seeded portfolio missing on About Us');
+verify(str_contains($aboutHtml,$teamTitle)
+    && str_contains($aboutHtml,'href="'.$teamLink.'"'),'Published portfolio link was missing on About Us');
+verify(str_contains(request('index.php?page=search&type=team&q='.rawurlencode($teamTitle))['html'],
+    'page=about#entry-'.$teamId),'Team search did not link to the member');
+api('team&id='.$teamId,'DELETE',[],200,'staff');
+verify(!str_contains(request($about)['html'],$teamTitle),'Deleted team member is visible');
 $cms=['title'=>'Disposable test project','slug'=>'test-'.bin2hex(random_bytes(5)),'description'=>'Fixture','published'=>'0'];
 $record=api('portfolio','POST',$cms,201,'staff')['data']['id'];
 api('portfolio&id='.$record,expect:404);
@@ -119,6 +140,8 @@ foreach(['dashboard','slots','requests','projects','cms','notifications','messag
     $body=request('admin.php?tab='.$tab,profile:'staff')['html'];
     verify(!str_contains($body,'could not complete') && str_contains($body,'Operations'),"Staff tab failed: $tab");
 }
+$teamCms=request('admin.php?tab=cms&kind=team',profile:'staff')['html'];
+verify(!str_contains($teamCms,'could not complete') && str_contains($teamCms,'Team portfolios') && str_contains($teamCms,'Luis Miguel Alfaro'),'Team CMS tab failed');
 $seriesDate=(new DateTimeImmutable('now',new DateTimeZone('Asia/Manila')))->modify('+35 days');
 $series=['action'=>'slot_series','from'=>$seriesDate->format('Y-m-d'),'through'=>$seriesDate->format('Y-m-d'),
     'times'=>'09:17 13:23','weekdays[0]'=>$seriesDate->format('N')];

@@ -22,7 +22,7 @@ try {
     if ($method==='GET') {
         $offset=200*(max(1,min(10000,(int)($_GET['page']??1)))-1);
         $result=match($resource) {
-            'company','service','portfolio' => (function () use ($resource,$id) {
+            'company','service','portfolio','team' => (function () use ($resource,$id) {
                 $manage=($_GET['manage']??'')==='1';
                 if ($manage) require_admin();
                 return $id?content_entry($resource,$id,$manage):content_list($resource,$manage);

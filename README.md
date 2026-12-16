@@ -49,6 +49,7 @@ Already cloned the repo? After `git pull`, back up the database and rerun the se
 - Run the message worker after approval to show the simulated confirmation. Before recording a meeting, try **Reschedule appointment** or **Cancel appointment** on a separate test case. Cancelled requests keep their reason and release their slot.
 - Record a meeting as **Inquiry only** or **Wants to proceed**. If the meeting took place early, confirm that explicitly. Recording a meeting stops outstanding appointment notifications.
 - For a proceeding client, create an ongoing project. A future site visit blocks completion. For the demo, use a separate project without a visit or remove a visit that was actually cancelled. Project dates must fall between the recorded meeting day and today. While a project is ongoing, meeting details are read-only. Cancel a future site visit through **Update project** if the client cancels it.
+- Add student links through **Website CMS → Team portfolios → Add team member**. Enter the name and portfolio URL, then save as Published to display it on About Us. Bio and photo are optional. For an existing database, rerun setup first.
 - In **Website CMS**, create a portfolio item, upload a JPEG, PNG or WebP, publish it, then open the public portfolio. Unpublish it to show the public visibility rule.
 - Run the worker below and open the [message delivery log and templates](http://127.0.0.1:8096/admin.php?tab=messages) as a signed-in staff member. The sidebar's Notifications page is for staff reminders. Instant messages will show **Simulated** in the demo. Future reminders stay queued until due.
 
@@ -70,7 +71,7 @@ Base URL `http://127.0.0.1:8096/api.php`. Responses use `{"data": ...}` or `{"er
 
 | Resource | Operations |
 | --- | --- |
-| company, service, portfolio | Public GET for published items. Staff GET with `manage=1`, POST to create, PATCH with `id` to edit selected fields, DELETE with `id` to remove |
+| company, service, portfolio, team | Public GET for published items. Staff GET with `manage=1`, POST to create, PATCH with `id` to edit selected fields, DELETE with `id` to remove |
 | availability | Public GET for open future slots |
 | booking | Public POST with `slot_id`, `client_kind`, `client_name`, `mobile`, `contact_method`, `site_area`, `project_type`, `nature` and conditional fields |
 | slots | Staff GET, POST or PATCH by `id` with `starts_at` (local `YYYY-MM-DDTHH:mm`) and `is_open` (`"1"` or `"0"`) |
@@ -79,7 +80,7 @@ Base URL `http://127.0.0.1:8096/api.php`. Responses use `{"data": ...}` or `{"er
 
 The worker expires unreviewed requests once their appointment time passes. Requests and paginated staff screens use 50 rows per page. Slots and projects API lists use 200 per page. The first page is 1. Only the owner can disable or reactivate staff. Access changes revoke existing sessions and reset codes.
 
-For content writes send `title`, `slug`, `description`, `published` (`"1"` or `"0"`) and optional `category`, `location`, `project_date` and `sort_order`. Example public checks:
+For company, service, and portfolio writes send `title`, `slug`, `description`, `published` (`"1"` or `"0"`) and optional `category`, `location`, `project_date` and `sort_order`. For `team` entries send `title`, `external_url`, `published`, and optional `description` and `sort_order`. Example public checks:
 
 ```powershell
 curl.exe "http://127.0.0.1:8096/api.php?resource=portfolio"

@@ -3,11 +3,12 @@ declare(strict_types=1);
 require dirname(__DIR__).'/app/bootstrap.php';
 require ROOT.'/app/content.php';
 require ROOT.'/app/view.php';
-$page='home'; $error=null; $company=[]; $projects=[]; $services=[]; $project=null; $category=null; $query=null; $results=[]; $searchType=null; $nextProject=null; $archiveView='grid';
+$page='home'; $error=null; $company=[]; $team=[]; $projects=[]; $services=[]; $project=null; $category=null; $query=null; $results=[]; $searchType=null; $nextProject=null; $archiveView='grid';
 try {
     $page=choice($_GET,'page',['home','about','services','projects','project','contact','search'],false)??'home';
     $company=array_column(content_list('company'),null,'slug');
     if (in_array($page,['home','projects'],true)) $projects=content_list('portfolio');
+    if ($page==='about') $team=content_list('team');
     if ($page==='services') $services=content_list('service');
     if ($page==='projects') {
         $category=field($_GET,'category',100);
@@ -68,6 +69,26 @@ if (count($feature)<4) $feature=array_slice($projects,0,4);
   <?php foreach($company as $entry): if (!in_array($entry['slug'],['hero','about','contact','email','phone'],true)): ?>
     <article class="line-item company-row" id="entry-<?= (int)$entry['id'] ?>"><h2><?= e($entry['title']) ?></h2><p><?= nl2br(e($entry['description'])) ?></p></article>
   <?php endif; endforeach; ?>
+</section>
+<section class="reading editorial-page team-section" id="team-portfolios" aria-labelledby="team-heading">
+  <p class="page-context">ADS133 Group 6</p>
+  <h2 id="team-heading">Team portfolios</h2>
+  <?php if ($team): ?>
+    <ul class="team-list">
+    <?php foreach ($team as $member): ?>
+      <li class="team-member" id="entry-<?= (int)$member['id'] ?>">
+        <?php if ($photo=$member['images'][0]??null): ?>
+          <img src="<?= e(image_url($photo)) ?>" alt="<?= e($photo['alt']) ?>" width="64" height="64" loading="lazy">
+        <?php endif; ?>
+        <div class="team-member-copy">
+          <h3><?= e($member['title']) ?></h3>
+          <?php if ($member['description']!==''): ?><p><?= nl2br(e($member['description'])) ?></p><?php endif; ?>
+        </div>
+        <a class="text-arrow" href="<?= e($member['external_url']) ?>" aria-label="View portfolio for <?= e($member['title']) ?>">View portfolio <span aria-hidden="true">↗</span></a>
+      </li>
+    <?php endforeach; ?>
+    </ul>
+  <?php else: ?><p>No portfolios have been published yet.</p><?php endif; ?>
 </section>
 <?php elseif ($page==='services'): ?>
 <section class="reading editorial-page"><h1>Services</h1>

@@ -6,6 +6,7 @@ function search_result_url(array $entry): string {
     return match ($entry['kind']) {
         'portfolio' => 'index.php?page=project&id='.$id,
         'service' => 'index.php?page=services#entry-'.$id,
+        'team' => 'index.php?page=about#entry-'.$id,
         default => match ($entry['slug']) {
             'hero' => 'index.php',
             'about' => 'index.php?page=about',

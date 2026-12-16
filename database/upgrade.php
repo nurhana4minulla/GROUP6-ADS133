@@ -12,6 +12,18 @@ if ($missing('requests','cancellation_reason')) {
         ADD cancellation_reason VARCHAR(255),
         MODIFY active_slot INT UNSIGNED GENERATED ALWAYS AS (CASE WHEN status IN ('pending','approved') THEN slot_id END) STORED");
 }
+if ($missing('content','external_url')) {
+    db()->exec("ALTER TABLE content
+        MODIFY kind ENUM('company','service','portfolio','team') NOT NULL,
+        ADD external_url VARCHAR(2048) NULL");
+}
+// Seed the supplied portfolio once so setup never restores an entry staff removed.
+tx(function () {
+    if (run("INSERT IGNORE INTO setup_state(name) VALUES ('team-portfolios-initial')")->rowCount()) {
+        run("INSERT IGNORE INTO content(kind,slug,title,description,external_url,published)
+            VALUES ('team',?,?,?,?,1)",['luis-miguel-alfaro','Luis Miguel Alfaro','','https://ads-portfolio-zocw.netlify.app/']);
+    }
+});
 run("INSERT IGNORE INTO message_templates(event,body) VALUES
     ('cancelled','Prime Pool Peninsula has cancelled {form} for {appointment}. Please contact us to book again.'),
     ('rescheduled','Prime Pool Peninsula has moved {form} to {appointment}.')");

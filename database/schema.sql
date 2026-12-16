@@ -52,9 +52,9 @@ CREATE TABLE IF NOT EXISTS projects (
  INDEX project_status (status), FOREIGN KEY (request_id) REFERENCES meetings(request_id) ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS content (
- id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, kind ENUM('company','service','portfolio') NOT NULL,
+ id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, kind ENUM('company','service','portfolio','team') NOT NULL,
  slug VARCHAR(100) NOT NULL, title VARCHAR(180) NOT NULL, description TEXT NOT NULL, category VARCHAR(100),
- location VARCHAR(180), project_date DATE, published BOOLEAN NOT NULL DEFAULT 0, sort_order INT NOT NULL DEFAULT 0,
+ location VARCHAR(180), project_date DATE, external_url VARCHAR(2048), published BOOLEAN NOT NULL DEFAULT 0, sort_order INT NOT NULL DEFAULT 0,
  UNIQUE (kind,slug), INDEX content_public (kind,published,sort_order)
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS content_images (

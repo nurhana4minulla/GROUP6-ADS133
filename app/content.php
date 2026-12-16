@@ -4,7 +4,17 @@ const CORE_SLUGS=['hero','about','contact','email','phone'];
 function core_entry(array $entry): bool {
     return ($entry['kind']??null)==='company' && in_array($entry['slug'],CORE_SLUGS,true);
 }
-const CONTENT_KINDS=['company','service','portfolio'];
+const CONTENT_KINDS=['company','service','portfolio','team'];
+
+function portfolio_link(array $data): string {
+    $url=field($data,'external_url',2048,true);
+    if (!filter_var($url,FILTER_VALIDATE_URL) || str_contains($url,'\\')) fail('Enter a complete portfolio link.');
+    $parts=parse_url($url);
+    if (!$parts || !in_array(strtolower($parts['scheme']??''),['https','http'],true) ||
+        empty($parts['host']) || isset($parts['user']) || isset($parts['pass']))
+        fail('Use a complete HTTPS or HTTP portfolio link without sign-in details.');
+    return $url;
+}
 
 function content_list(string $kind, bool $includeHidden=false): array {
     $entries=rows('SELECT * FROM content WHERE kind=?'.($includeHidden?'':' AND published=1').' ORDER BY sort_order,id',[$kind]);
@@ -33,7 +43,7 @@ function search_content(string $query, ?string $kind=null): array {
             WHEN c.title LIKE ? ESCAPE '!' THEN 2 ELSE 3 END, ";
         array_push($params,$query,$pattern($query).'%','%'.$pattern($query).'%');
     }
-    return rows("SELECT c.id,c.kind,c.slug,c.title,c.description,c.category,c.location,i.id AS image_id,i.path AS image_path
+    return rows("SELECT c.id,c.kind,c.slug,c.title,c.description,c.category,c.location,c.external_url,i.id AS image_id,i.path AS image_path
         FROM content c LEFT JOIN content_images i ON i.id=(
             SELECT id FROM content_images WHERE content_id=c.id ORDER BY sort_order,id LIMIT 1
         ) WHERE ".implode(' AND ',$where)." ORDER BY ".$rank."c.sort_order,c.id LIMIT 41",$params);
@@ -57,12 +67,13 @@ function save_content(array $user,string $kind,?int $id,array $data): int {
             $prior['published']=(string)$prior['published'];
             $data=array_replace($prior,$data);
         }
-        $slug=field($data,'slug',100,true);
+        $slug=$kind==='team'?($prior['slug']??'member-'.bin2hex(random_bytes(8))):field($data,'slug',100,true);
         if (!preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/D',$slug)) fail('Use lowercase letters, numbers and hyphens in the slug.');
         if (isset($prior) && core_entry($prior) && ($prior['slug']!==$slug || (string)$data['published']!=='1'))
             fail('Essential company sections must keep their key and remain published.',409);
         $title=field($data,'title',180,true);
-        $description=field($data,'description',10000,true);
+        $description=$kind==='team'?(field($data,'description',500)??''):field($data,'description',10000,true);
+        $externalUrl=$kind==='team'?portfolio_link($data):null;
         if ($kind==='company' && $slug==='email' && !filter_var($description,FILTER_VALIDATE_EMAIL)) fail('Enter a valid contact email.');
         $category=field($data,'category',100);
         $location=field($data,'location',180);
@@ -70,11 +81,11 @@ function save_content(array $user,string $kind,?int $id,array $data): int {
         $published=choice($data,'published',['0','1'])==='1';
         $sort=filter_var($data['sort_order']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>100000]]);
         if ($sort===false) fail('Enter a valid display order.');
-        $values=[$slug,$title,$description,$category,$location,$date,(int)$published,$sort];
+        $values=[$slug,$title,$description,$category,$location,$date,(int)$published,$sort,$externalUrl];
         if ($id) {
-            run('UPDATE content SET slug=?,title=?,description=?,category=?,location=?,project_date=?,published=?,sort_order=? WHERE id=? AND kind=?',[...$values,$id,$kind]);
+            run('UPDATE content SET slug=?,title=?,description=?,category=?,location=?,project_date=?,published=?,sort_order=?,external_url=? WHERE id=? AND kind=?',[...$values,$id,$kind]);
         } else {
-            run('INSERT INTO content(slug,title,description,category,location,project_date,published,sort_order,kind) VALUES (?,?,?,?,?,?,?,?,?)',[...$values,$kind]);
+            run('INSERT INTO content(slug,title,description,category,location,project_date,published,sort_order,external_url,kind) VALUES (?,?,?,?,?,?,?,?,?,?)',[...$values,$kind]);
             $id=(int)db()->lastInsertId();
         }
         audit($user,'save '.$kind,$kind.' '.$id);

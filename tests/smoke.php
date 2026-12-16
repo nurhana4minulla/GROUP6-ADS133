@@ -6,6 +6,10 @@ function expect(bool $ok, string $message): void {
 }
 $home = @file_get_contents("$base/index.php");
 expect(is_string($home) && str_contains($home, 'Prime Pool Peninsula'), 'public home loads');
+$about = @file_get_contents("$base/index.php?page=about");
+expect(is_string($about) && str_contains($about, 'id="team-portfolios"') && str_contains($about, 'Luis Miguel Alfaro') && str_contains($about, 'https://ads-portfolio-zocw.netlify.app/'), 'about page renders seeded team portfolio');
+$team = json_decode((string) @file_get_contents("$base/api.php?resource=team"), true);
+expect(count($team['data'] ?? []) >= 1 && ($team['data'][0]['external_url'] ?? '') === 'https://ads-portfolio-zocw.netlify.app/', 'published team API returns seeded portfolio');
 $portfolio = json_decode((string) @file_get_contents("$base/api.php?resource=portfolio"), true);
 expect(count($portfolio['data'] ?? []) >= 10, 'published portfolio API uses seeded data');
 $admin = @file_get_contents("$base/api.php?resource=requests");
@@ -14,4 +18,4 @@ $search = @file_get_contents("$base/index.php?page=search&q=maintenance&type=ser
 expect(is_string($search) && str_contains($search, 'Pool maintenance') && !str_contains($search, '<html'), 'filtered live search renders an HTML fragment');
 $projects = @file_get_contents("$base/index.php?page=search&q=La%20Paz&type=portfolio");
 expect(is_string($projects) && str_contains($projects, 'search-hit-illustrated') && str_contains($projects, 'La Paz Infinity Pool'), 'published project search includes thumbnails');
-echo "Public home, portfolio API, search, and admin access checks passed.\n";
+echo "Public home, about team portfolios, portfolio API, search, and admin access checks passed.\n";

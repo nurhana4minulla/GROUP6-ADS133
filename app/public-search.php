@@ -14,7 +14,7 @@ function search_page(?string $query, ?string $kind, array $results): void {
         </div>
         <fieldset class="search-types">
           <legend class="visually-hidden">Result type</legend>
-          <?php foreach([''=>'All','portfolio'=>'Projects','service'=>'Services','company'=>'Company'] as $type=>$label): ?>
+          <?php foreach([''=>'All','portfolio'=>'Projects','service'=>'Services','company'=>'Company','team'=>'Team'] as $type=>$label): ?>
           <label>
             <input class="visually-hidden" type="radio" name="type" value="<?= e($type) ?>"<?= ($kind??'')===$type?' checked':'' ?>>
             <span><?= e($label) ?></span>
@@ -46,7 +46,7 @@ function search_results(?string $query, ?string $kind, array $results): void {
       <p class="search-status" data-result-summary><?= e($summary) ?><?= $query!==null?' for “'.e($query).'”':'' ?></p>
       <ol class="search-results">
         <?php foreach(array_slice($results,0,40) as $result):
-          $type=['company'=>'Company','service'=>'Service','portfolio'=>'Project'][$result['kind']];
+          $type=['company'=>'Company','service'=>'Service','portfolio'=>'Project','team'=>'Team portfolio'][$result['kind']];
           $meta=array_filter([$type,$result['location']??$result['category']]);
           $hasImage=$result['image_id']!==null;
         ?>
@@ -58,7 +58,8 @@ function search_results(?string $query, ?string $kind, array $results): void {
             <div class="search-hit-copy">
               <p class="page-context"><?= e(implode(' · ',$meta)) ?></p>
               <h2><?= e($result['title']) ?></h2>
-              <p><?= e(mb_strimwidth(preg_replace('/s+/u',' ',$result['description']),0,145,'…')) ?></p>
+              <?php $snippet=$result['description']!==''?mb_strimwidth(preg_replace('/\s+/u',' ',$result['description']),0,145,'…'):($result['external_url']??''); ?>
+              <?php if($snippet!==''): ?><p><?= e($snippet) ?></p><?php endif; ?>
             </div>
             <span class="work-arrow" aria-hidden="true">↗</span>
           </a>
