@@ -23,6 +23,13 @@ if (menu && nav) {
 }
 for (const form of document.forms) {
     const update = () => {
+        const visit = form.querySelector('[data-visit]');
+        if (visit) {
+            visit.hidden = form.elements.outcome.value !== 'proceed';
+            const toggle = form.elements.needs_visit;
+            toggle.disabled = visit.hidden;
+            if (visit.hidden) toggle.checked = false;
+        }
         for (const item of form.querySelectorAll('[data-other],[data-condition]')) {
             const name = item.dataset.other ?? item.dataset.condition;
             const value = item.dataset.equals ?? 'Other';
@@ -258,7 +265,7 @@ for (const form of document.querySelectorAll('[data-cms-api]')) {
             const payload = await response.json();
             if (!response.ok) throw new Error(payload.error ?? 'The change could not be saved.');
             location.href = 'admin.php?tab=cms&kind=' + encodeURIComponent(fields.kind)
-                + (deleting ? '' : '&id=' + encodeURIComponent(payload.data.id));
+                + (deleting ? '' : '&id=' + encodeURIComponent(payload.data.id) + '#entry-editor');
         } catch (error) {
             showError(error.message || 'The change could not be saved. Reload the page and try again.');
         } finally {
@@ -272,5 +279,80 @@ for (const trigger of document.querySelectorAll('[data-print]')) {
 for (const trigger of document.querySelectorAll('[data-confirm]')) {
     trigger.addEventListener('click', (event) => {
         if (!window.confirm(trigger.dataset.confirm)) event.preventDefault();
+    });
+}
+
+for (const panel of document.querySelectorAll('[data-batch]')) {
+    const boxes = [...panel.closest('form').querySelectorAll('input[type="checkbox"]')];
+    const print = panel.querySelector('[type=submit]');
+    const update = () => {
+        const count = boxes.filter(box => box.checked).length;
+        print.disabled = count === 0;
+        print.textContent = 'Print selected (' + count + ')';
+    };
+    for (const button of panel.querySelectorAll('[type=button]')) {
+        button.hidden = false;
+        button.addEventListener('click', () => {
+            for (const box of boxes) box.checked = button.hasAttribute('data-all');
+            update();
+        });
+    }
+    for (const box of boxes) box.addEventListener('change', update);
+    window.addEventListener('pageshow', update);
+    update();
+}
+for (const button of document.querySelectorAll('[data-copy]')) {
+    button.hidden = false;
+    button.addEventListener('click', async () => {
+        try {
+            await navigator.clipboard.writeText(button.dataset.copy);
+            button.textContent = 'Reference copied';
+        } catch {
+            window.prompt('Copy your reference', button.dataset.copy);
+        }
+    });
+}
+// Keep native scrollable tables when JavaScript is unavailable.
+for (const table of document.querySelectorAll('.admin-main .table')) {
+    const labels = [...table.querySelectorAll('thead th')].map(th => th.textContent);
+    for (const row of table.querySelectorAll('tbody tr')) {
+        [...row.cells].forEach((cell, index) => {
+            const label = document.createElement('span');
+            label.className = 'cell-label';
+            label.setAttribute('aria-hidden', 'true');
+            label.textContent = labels[index];
+            const value = document.createElement('div');
+            value.append(...cell.childNodes);
+            cell.append(label, value);
+        });
+    }
+    table.classList.add('responsive-records');
+}
+
+function focusEditor() {
+    if (!['#slot-editor','#entry-editor','#project','#appointment-actions','#meeting','#slot-agenda'].includes(location.hash)) return;
+    const editor = document.getElementById(location.hash.slice(1));
+    if (!editor || document.querySelector('.alert-danger')) return;
+    editor.focus({preventScroll:true});
+    editor.scrollIntoView({behavior:'instant',block:'start'});
+}
+window.addEventListener('load', focusEditor);
+window.addEventListener('hashchange', focusEditor);
+
+const staffMenuToggle = document.querySelector('.staff-menu-toggle');
+if (staffMenuToggle) {
+    staffMenuToggle.hidden = false;
+    const setStaffMenu = (expanded) => {
+        staffMenuToggle.setAttribute('aria-expanded', String(expanded));
+        staffMenuToggle.textContent = expanded ? 'Close menu' : 'Menu';
+    };
+    staffMenuToggle.addEventListener('click', () => {
+        setStaffMenu(staffMenuToggle.getAttribute('aria-expanded') !== 'true');
+    });
+    staffMenuToggle.closest('.staff-sidebar').addEventListener('keydown', event => {
+        if (event.key === 'Escape' && staffMenuToggle.getAttribute('aria-expanded') === 'true') {
+            setStaffMenu(false);
+            staffMenuToggle.focus();
+        }
     });
 }

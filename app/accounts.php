@@ -16,7 +16,7 @@ function login(array $data): void {
     rate('login-ip',remote_ip(),30);
     rate('login-account',$email,10);
     $password=$data['password']??'';
-    $user=one('SELECT * FROM admins WHERE email=?',[$email]);
+    $user=one('SELECT * FROM admins WHERE enabled=1 AND email=?',[$email]);
     $dummy='$2y$10$QhH1l3oagBRGD4rKZiwwUuVIRG5LIx6IayFxF4trCDAwH5IdgYw4.';
     if (!is_string($password) || strlen($password)>72 || !password_verify($password,$user['password_hash']??$dummy) || !$user) fail('The email or password is incorrect.',401);
     session_regenerate_id(true);
@@ -33,7 +33,7 @@ function create_staff(array $owner,array $data): void {
 }
 function reset_token(string $email,?array $owner=null): string {
     return tx(function () use ($email,$owner) {
-        $user=one('SELECT id FROM admins WHERE email=? FOR UPDATE',[$email]);
+        $user=one('SELECT id FROM admins WHERE enabled=1 AND email=? FOR UPDATE',[$email]);
         if (!$user) fail('Account not found.',404);
         $token=bin2hex(random_bytes(32));
         run('DELETE FROM reset_tokens WHERE admin_id=?',[$user['id']]);
@@ -57,5 +57,17 @@ function reset_password(array $data): void {
         run('UPDATE admins SET password_hash=?,session_version=session_version+1 WHERE id=?',[password_hash($password,PASSWORD_DEFAULT),$user['admin_id']]);
         run('DELETE FROM reset_tokens WHERE admin_id=?',[$user['admin_id']]);
         audit(['id'=>$user['admin_id']],'reset password','Account '.$user['admin_id']);
+    });
+}
+
+function staff_access(array $owner,int $id,array $data): void {
+    $enabled=(int)choice($data,'enabled',['0','1']);
+    tx(function () use ($owner,$id,$enabled) {
+        $staff=one("SELECT enabled FROM admins WHERE id=? AND role='staff' FOR UPDATE",[$id]);
+        if (!$staff) fail('Select a staff account.',404);
+        if ((int)$staff['enabled']===$enabled) return;
+        run('UPDATE admins SET enabled=?,session_version=session_version+1 WHERE id=?',[$enabled,$id]);
+        run('DELETE FROM reset_tokens WHERE admin_id=?',[$id]);
+        audit($owner,$enabled?'reactivate staff':'deactivate staff','Account '.$id);
     });
 }

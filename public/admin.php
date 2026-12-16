@@ -3,10 +3,10 @@ declare(strict_types=1);
 require dirname(__DIR__).'/app/bootstrap.php';
 foreach (['booking','content','accounts','view','admin-views'] as $module) require ROOT.'/app/'.$module.'.php';
 header('Cache-Control: no-store');
-$tab='dashboard';$user=null;$error=null;$code=null;
-$tabs=['dashboard'=>'Dashboard','requests'=>'Requests','slots'=>'Availability','projects'=>'Projects','cms'=>'Website CMS','messages'=>'Messages','activity'=>'Activity','accounts'=>'Accounts'];
+$tab='dashboard';$user=null;$error=null;$code=null;$notificationCount=0;
+$tabs=['dashboard'=>'Dashboard','requests'=>'Requests','slots'=>'Availability','projects'=>'Projects','cms'=>'Website CMS','notifications'=>'Notifications','activity'=>'Activity','accounts'=>'Accounts'];
 try {
-    $tab=choice($_GET,'tab',[...array_keys($tabs),'request','reset','print'],false)??'dashboard';
+    $tab=choice($_GET,'tab',[...array_keys($tabs),'request','reset','print','messages'],false)??'dashboard';
     $user=admin();
     if ($tab==='accounts' && $user && $user['role']!=='owner') {
         $tab='dashboard';
@@ -26,16 +26,21 @@ try {
         $target='admin.php?tab='.$tab;
         switch($action) {
             case 'slot':
-                save_slot($user,$_POST,$record); $target='admin.php?tab=slots'; break;
+                save_slot($user,$_POST,$record);
+                $target=slots_url(['date'=>substr($_POST['starts_at'],0,10)]); break;
+            case 'slot_series':
+                $created=create_slot_series($user,$_POST);
+                flash($created ? "$created new slots created." : 'No new slots. Existing slots were preserved.');
+                redirect(slots_url(['month'=>substr($_POST['from'],0,7)]));
             case 'decision':
                 $record=id($record); decision($user,$record,choice($_POST,'decision',['approved','declined']));
-                $target='admin.php?tab=request&id='.$record; break;
+                $target='admin.php?tab=request&id='.$record.inbox_filters(); break;
             case 'meeting':
                 $record=id($record); record_meeting($user,$record,$_POST);
-                $target='admin.php?tab=request&id='.$record; break;
+                $target='admin.php?tab=request&id='.$record.inbox_filters(); break;
             case 'project':
                 $record=id($record); save_project($user,$record,$_POST);
-                $target='admin.php?tab=request&id='.$record; break;
+                $target='admin.php?tab=request&id='.$record.inbox_filters(); break;
             case 'content':
             case 'delete_content':
             case 'image':
@@ -49,11 +54,11 @@ try {
                     elseif ($action==='image') add_image($user,$record,$_POST,$_FILES['image']??[]);
                     else delete_image($user,id($_POST['image_id']??null),$record);
                 }
-                $target='admin.php?tab=cms&kind='.$kind.($record?'&id='.$record:''); break;
+                $target='admin.php?tab=cms&kind='.$kind.($record?'&id='.$record.'#entry-editor':''); break;
             case 'template':
                 $event=choice($_POST,'event',EVENTS);
                 $body=field($_POST,'body',500,true);
-                if ($event==='confirmation' && !str_contains($body,'{form}')) fail('Include {form} in the confirmation template.');
+                if (in_array($event,['confirmation','rescheduled','cancelled'],true) && !str_contains($body,'{form}')) fail('Include {form} in this template.');
                 if (mb_strlen(strtr($body,['{form}'=>str_repeat('X',19),'{appointment}'=>str_repeat('X',32),'{visit}'=>str_repeat('X',32)]))>600)
                     fail('The template is too long once its placeholders are filled.');
                 tx(function () use ($event,$body,$user) {
@@ -61,6 +66,14 @@ try {
                     audit($user,'edit template',$event);
                 });
                 $target='admin.php?tab=messages'; break;
+            case 'access':
+                staff_access(require_admin(true),id($record),$_POST);
+                $target='admin.php?tab=accounts'; break;
+            case 'cancel':
+            case 'reschedule':
+                $record=id($record);
+                change_appointment($user,$record,$action,$_POST);
+                $target='admin.php?tab=request&id='.$record.inbox_filters(); break;
             case 'staff':
                 create_staff(require_admin(true),$_POST); $target='admin.php?tab=accounts'; break;
             case 'issue_reset':
@@ -86,19 +99,45 @@ if ($tab==='print' && $user) {
     $tab='requests';
 }
 $isAccessPage = $tab === 'reset' || !$user;
+if (!$isAccessPage) {
+    try { $notificationCount=staff_notification_count(); }
+    catch(Throwable $e) { error_log((string)$e); }
+}
 page_start($tab==='reset'?'Reset password':($user?($tabs[$tab]??'Request details'):'Staff sign-in'),$isAccessPage?'admin admin-auth':'admin');
 ?>
+<?php if (!$isAccessPage): ?>
+<div class="staff-workspace">
+  <aside class="staff-sidebar">
+    <div class="staff-sidebar-inner">
+      <div class="staff-brand">
+        <a class="wordmark" href="admin.php"><img src="assets/brand.png" width="40" height="40" alt=""> Prime Pool / Operations</a>
+        <button type="button" class="btn btn-outline-secondary staff-menu-toggle" hidden aria-expanded="false" aria-controls="staff-menu">Menu</button>
+      </div>
+      <div class="staff-menu" id="staff-menu">
+        <nav aria-label="Staff navigation">
+          <?php foreach($tabs as $key=>$label): if($key==='accounts' && $user['role']!=='owner') continue; ?>
+            <a href="admin.php?tab=<?= e($key) ?>"<?= $tab===$key || ($key==='requests' && $tab==='request')?' aria-current="page"':'' ?>
+              <?= $key==='notifications' && $notificationCount?'aria-describedby="staff-notification-count"':'' ?>>
+              <?= e($label) ?>
+              <?php if ($key==='notifications' && $notificationCount): ?>
+                <span class="staff-notification-count" aria-hidden="true"><?= $notificationCount===100?'99+':$notificationCount ?></span>
+              <?php endif; ?>
+            </a>
+          <?php endforeach; ?>
+        </nav>
+        <?php if ($notificationCount): ?>
+          <span hidden id="staff-notification-count"><?= $notificationCount===100?'More than 99':$notificationCount ?> items need attention</span>
+        <?php endif; ?>
+        <form method="post" action="admin.php"><?= csrf_input() ?><button class="btn btn-outline-secondary" name="action" value="logout">Sign out</button></form>
+      </div>
+    </div>
+  </aside>
+<?php else: ?>
 <header class="admin-header">
-  <a class="wordmark" href="<?= $user?'admin.php':'index.php' ?>"><img src="assets/brand.png" width="40" height="40" alt=""> Prime Pool / Operations</a>
-  <?php if($user): ?>
-  <nav aria-label="Staff navigation">
-    <?php foreach($tabs as $key=>$label): if($key==='accounts' && $user['role']!=='owner') continue; ?>
-      <a href="admin.php?tab=<?= e($key) ?>"<?= $tab===$key?' aria-current="page"':'' ?>><?= e($label) ?></a>
-    <?php endforeach; ?>
-  </nav>
-  <form method="post" action="admin.php"><?= csrf_input() ?><button class="btn btn-sm btn-outline-secondary" name="action" value="logout">Sign out</button></form>
-  <?php else: ?><a href="index.php">Company website ↗</a><?php endif; ?>
+  <a class="wordmark" href="index.php"><img src="assets/brand.png" width="40" height="40" alt=""> Prime Pool / Operations</a>
+  <a href="index.php">Company website ↗</a>
 </header>
+<?php endif; ?>
 <main id="main" class="admin-main<?= $isAccessPage?' admin-access':'' ?>">
 <?php if ($isAccessPage): ?>
   <section class="admin-login" aria-labelledby="access-heading">
@@ -126,6 +165,7 @@ page_start($tab==='reset'?'Reset password':($user?($tabs[$tab]??'Request details
           'slots'=>slots_screen(),
           'projects'=>projects_screen(),
           'cms'=>cms_screen(),
+          'notifications'=>notifications_screen(),
           'messages'=>messages_screen(),
           'activity'=>activity_screen(),
           'accounts'=>accounts_screen(require_admin(true),$code),
@@ -134,4 +174,5 @@ page_start($tab==='reset'?'Reset password':($user?($tabs[$tab]??'Request details
   } catch(Throwable $e) { notice(safe_error($e)); http_response_code(status_code($e)); } ?>
 <?php endif; ?>
 </main>
+<?php if (!$isAccessPage): ?></div><?php endif; ?>
 <?php page_end(); ?>

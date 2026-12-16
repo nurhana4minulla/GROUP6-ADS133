@@ -1,5 +1,9 @@
 <?php
 declare(strict_types=1);
+const CORE_SLUGS=['hero','about','contact','email','phone'];
+function core_entry(array $entry): bool {
+    return ($entry['kind']??null)==='company' && in_array($entry['slug'],CORE_SLUGS,true);
+}
 const CONTENT_KINDS=['company','service','portfolio'];
 
 function content_list(string $kind, bool $includeHidden=false): array {
@@ -55,8 +59,11 @@ function save_content(array $user,string $kind,?int $id,array $data): int {
         }
         $slug=field($data,'slug',100,true);
         if (!preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/D',$slug)) fail('Use lowercase letters, numbers and hyphens in the slug.');
+        if (isset($prior) && core_entry($prior) && ($prior['slug']!==$slug || (string)$data['published']!=='1'))
+            fail('Essential company sections must keep their key and remain published.',409);
         $title=field($data,'title',180,true);
         $description=field($data,'description',10000,true);
+        if ($kind==='company' && $slug==='email' && !filter_var($description,FILTER_VALIDATE_EMAIL)) fail('Enter a valid contact email.');
         $category=field($data,'category',100);
         $location=field($data,'location',180);
         $date=date_input($data,'project_date',false,false);
@@ -76,7 +83,9 @@ function save_content(array $user,string $kind,?int $id,array $data): int {
 }
 function delete_content(array $user,string $kind,int $id): void {
     $paths=tx(function () use ($user,$kind,$id) {
-        if (!one('SELECT id FROM content WHERE kind=? AND id=? FOR UPDATE',[$kind,$id])) fail('Content entry not found.',404);
+        $entry=one('SELECT kind,slug FROM content WHERE kind=? AND id=? FOR UPDATE',[$kind,$id]);
+        if (!$entry) fail('Content entry not found.',404);
+        if (core_entry($entry)) fail('Essential company sections cannot be deleted.',409);
         $paths=array_column(rows('SELECT path FROM content_images WHERE content_id=?',[$id]),'path');
         run('DELETE FROM content WHERE id=?',[$id]);
         audit($user,'delete '.$kind,$kind.' '.$id);

@@ -20,6 +20,7 @@ try {
     $id=isset($_GET['id'])?id($_GET['id']):null;
     $method=method();
     if ($method==='GET') {
+        $offset=200*(max(1,min(10000,(int)($_GET['page']??1)))-1);
         $result=match($resource) {
             'company','service','portfolio' => (function () use ($resource,$id) {
                 $manage=($_GET['manage']??'')==='1';
@@ -29,10 +30,10 @@ try {
             'availability'=>availability(),
             'session'=>['csrf'=>csrf(),'admin'=>admin()],
             'requests'=>(function () use ($id) { require_admin(); return $id?request_detail($id):request_list($_GET); })(),
-            'slots'=>(function () { require_admin(); return rows('SELECT * FROM slots ORDER BY starts_at DESC LIMIT 200'); })(),
-            'projects'=>(function () {
+            'slots'=>(function () use ($offset) { require_admin(); return rows('SELECT * FROM slots ORDER BY starts_at DESC LIMIT 200 OFFSET '.$offset); })(),
+            'projects'=>(function () use ($offset) {
                 require_admin();
-                return rows('SELECT p.*,r.project_name,r.received_at,r.client_name FROM projects p JOIN requests r ON r.id=p.request_id ORDER BY p.started_on DESC LIMIT 200');
+                return rows('SELECT p.*,r.project_name,r.received_at,r.client_name FROM projects p JOIN requests r ON r.id=p.request_id ORDER BY p.started_on DESC LIMIT 200 OFFSET '.$offset);
             })(),
             default=>fail('Method not allowed.',405)
         };
@@ -62,6 +63,7 @@ try {
                 if (!$id) http_response_code(201);
             } elseif ($resource==='requests' && $method==='PATCH' && $id) {
                 if (($data['action']??'')==='meeting') record_meeting($user,$id,$data);
+                elseif (in_array($data['action']??'',['cancel','reschedule'],true)) change_appointment($user,$id,$data['action'],$data);
                 else decision($user,$id,choice($data,'decision',['approved','declined']));
                 $result=request_detail($id);
             } elseif ($resource==='projects' && $id && in_array($method,['POST','PATCH'],true)) {

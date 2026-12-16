@@ -25,6 +25,7 @@ $lock='prime_pool_schema_'.substr(hash('sha256',$c['database']),0,24);
 if ((int)one('SELECT GET_LOCK(?,10) AS acquired',[$lock])['acquired']!==1)
     throw new RuntimeException('Another setup is applying database changes. Try again shortly.');
 try {
+    require ROOT.'/database/upgrade.php';
     foreach (require ROOT.'/database/integrity.php' as $table=>$checks) {
         foreach ($checks as $name=>$condition) {
             $exists=one("SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS
@@ -36,7 +37,7 @@ try {
     one('SELECT RELEASE_LOCK(?) AS released',[$lock]);
 }
 tx(function () {
-    $seed=run("INSERT IGNORE INTO setup_state VALUES ('initial-company-content')");
+    $seed=run("INSERT IGNORE INTO setup_state(name) VALUES ('initial-company-content')");
     if ($seed->rowCount())
         foreach (['company','portfolio'] as $file) db()->exec(file_get_contents(ROOT.'/database/'.$file.'.sql'));
 });
@@ -44,7 +45,7 @@ $accounts=$demoAccounts?['demo.owner@example.test'=>'owner','demo.staff@example.
 try {
     $messages=tx(function () use ($accounts,$demoAccounts) {
         one("SELECT name FROM setup_state WHERE name='initial-company-content' FOR UPDATE");
-        if ($demoAccounts) run("INSERT IGNORE INTO setup_state VALUES ('demo-accounts')");
+        if ($demoAccounts) run("INSERT IGNORE INTO setup_state(name) VALUES ('demo-accounts')");
         $messages=[];
         foreach ($accounts as $email=>$role) {
             $existing=one('SELECT role FROM admins WHERE email=?',[$email]);

@@ -49,7 +49,7 @@ verify_database($unique!==null,'The active appointment claim must have a single-
 $generated=one("SELECT EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
     AND TABLE_NAME='requests' AND COLUMN_NAME='active_slot'");
 verify_database(str_contains(strtoupper($generated['EXTRA']??''),'GENERATED'),'The active appointment claim must be generated.');
-verify_database(!one("SELECT 1 FROM requests WHERE NOT (active_slot <=> CASE WHEN status<>'declined' THEN slot_id END) LIMIT 1"),
+verify_database(!one("SELECT 1 FROM requests WHERE NOT (active_slot <=> CASE WHEN status IN ('pending','approved') THEN slot_id END) LIMIT 1"),
     'Active claims must reflect the request status.');
 verify_database(!one('SELECT active_slot FROM requests WHERE active_slot IS NOT NULL GROUP BY active_slot HAVING COUNT(*)>1 LIMIT 1'),
     'No slot may have more than one active claim.');

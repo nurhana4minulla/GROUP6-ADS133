@@ -37,16 +37,20 @@ Use the local PHP executable for your installation if it is in a different locat
 
 The setup command prints a different random password for each account on each new database. Rerunning it keeps the existing passwords. If you forget one, open a second PowerShell window in the repo, select the same database with `$env:PRIME_POOL_DATABASE = 'prime_pool_ads_demo'`, and run `C:\xampp\php\php.exe scripts/reset.php demo.owner@example.test` or substitute the staff email. Enter the code on the staff sign-in page.
 
-Already cloned the repo? Run `git pull` first. Use fictional clients and projects in the demo database. The demo account setup enables simulated messaging only. To apply schema upgrades to an existing regular installation, rerun setup with its owner email. To create a regular installation, use `php scripts/setup.php admin@example.test` with your regular database configuration and omit the demo flag.
+Already cloned the repo? After `git pull`, back up the database and rerun the setup command for your installation before starting the app. The upgrade preserves IDs and existing passwords. Use fictional clients and projects in the demo database. The demo account setup enables simulated messaging only. To apply schema upgrades to an existing regular installation, rerun setup with its owner email. To create a regular installation, use `php scripts/setup.php admin@example.test` with your regular database configuration and omit the demo flag.
 
 ### Presentation flow
 
 - Open the company site, browse the projects and book an open appointment with a fictional client.
-- Sign in as staff. Search for the generated form number. Approve the request, or decline it and show the time returning to public availability.
+- Sign in as staff. Search for the generated CRF number. Historical PSA receipts also work in Requests and Projects. Verify contact details before approving. Approve the request, or decline it and show the time returning to public availability.
 - Print from the request page or select multiple requests in the inbox. Choose **Save as PDF** in the browser’s print dialog.
-- Record the meeting as **Inquiry only** or **Wants to proceed**. For a proceeding client, optionally schedule a site visit and create an ongoing project, then mark it completed.
+- Use **Availability** to browse the monthly calendar, then select a date to see its slots. Search for a time, client or CRF within the displayed month. Use **Create single slot** or **Create bulk slots**. Repeating a series preserves existing slots and their availability settings.
+- **Notifications** in the staff sidebar shows today's client meetings and site visits, requests awaiting review, overdue or recently expired requests, and past meetings without an outcome.
+- Run the message worker after approval to show the simulated confirmation. Before recording a meeting, try **Reschedule appointment** or **Cancel appointment** on a separate test case. Cancelled requests keep their reason and release their slot.
+- Record a meeting as **Inquiry only** or **Wants to proceed**. If the meeting took place early, confirm that explicitly. Recording a meeting stops outstanding appointment notifications.
+- For a proceeding client, create an ongoing project. A future site visit blocks completion. For the demo, use a separate project without a visit or remove a visit that was actually cancelled. Project dates must fall between the recorded meeting day and today. While a project is ongoing, meeting details are read-only. Cancel a future site visit through **Update project** if the client cancels it.
 - In **Website CMS**, create a portfolio item, upload a JPEG, PNG or WebP, publish it, then open the public portfolio. Unpublish it to show the public visibility rule.
-- Run the worker below and refresh **Messages**. Instant messages will show **Simulated** in the demo. Future reminders stay queued until due.
+- Run the worker below and open the [message delivery log and templates](http://127.0.0.1:8096/admin.php?tab=messages) as a signed-in staff member. The sidebar's Notifications page is for staff reminders. Instant messages will show **Simulated** in the demo. Future reminders stay queued until due.
 
 ```powershell
 C:\xampp\php\php.exe scripts/messages.php
@@ -70,8 +74,10 @@ Base URL `http://127.0.0.1:8096/api.php`. Responses use `{"data": ...}` or `{"er
 | availability | Public GET for open future slots |
 | booking | Public POST with `slot_id`, `client_kind`, `client_name`, `mobile`, `contact_method`, `site_area`, `project_type`, `nature` and conditional fields |
 | slots | Staff GET, POST or PATCH by `id` with `starts_at` (local `YYYY-MM-DDTHH:mm`) and `is_open` (`"1"` or `"0"`) |
-| requests | Staff GET by `id` or list with `q`, `date`, `status`, `period`, `page`. PATCH by `id` with a decision or `action: "meeting"` |
+| requests | Staff GET by `id` or list with `q`, `date`, `status`, `period`, `page`. PATCH by `id` with a decision or an `action` of `meeting` (use `met_early="1"` for an early meeting), `reschedule` with `slot_id`, or `cancel` with `reason`. Send `previous_slot` to detect stale changes. |
 | projects | Staff GET. POST/PATCH with the originating request `id`, `project_status`, `started_on` and optionally `completed_on`, `project_notes` |
+
+The worker expires unreviewed requests once their appointment time passes. Requests and paginated staff screens use 50 rows per page. Slots and projects API lists use 200 per page. The first page is 1. Only the owner can disable or reactivate staff. Access changes revoke existing sessions and reset codes.
 
 For content writes send `title`, `slug`, `description`, `published` (`"1"` or `"0"`) and optional `category`, `location`, `project_date` and `sort_order`. Example public checks:
 

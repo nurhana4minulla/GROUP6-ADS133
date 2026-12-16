@@ -6,18 +6,28 @@ require ROOT.'/app/content.php';
 require ROOT.'/app/view.php';
 require ROOT.'/app/public-layout.php';
 $error=null;$slots=[];$company=[];
-$confirmation=$_SESSION['booking_confirmation']??null;
-unset($_SESSION['booking_confirmation']);
+header('Cache-Control: no-store');
+$confirmation=null;
+if (($_SESSION['receipt_until']??0)<time()) unset($_SESSION['booking_confirmation']);
+if (isset($_GET['receipt']) && method()==='GET') $confirmation=$_SESSION['booking_confirmation']??null;
 $data=method()==='POST'?$_POST:[];
 try {
     if (method()==='POST') {
         check_csrf($data);
         rate('booking-ip',remote_ip(),20);
         $_SESSION['booking_confirmation']=submit_request($data);
-        redirect('booking.php');
+        $_SESSION['receipt_until']=time()+1800;
+        redirect('booking.php?receipt=1');
     }
 } catch(Throwable $e) { $error=safe_error($e); http_response_code(status_code($e)); }
-try { $slots=availability(); $company=array_column(content_list('company'),null,'slug'); }
+try {
+    if ($confirmation) {
+        // The session stores the request ID after a successful submission.
+        $current=one('SELECT r.status,s.starts_at FROM requests r JOIN slots s ON s.id=r.slot_id WHERE r.id=?',[$confirmation['id']]);
+    }
+    $slots=availability();
+    $company=array_column(content_list('company'),null,'slug');
+}
 catch(Throwable $e) { $error=safe_error($e); http_response_code(status_code($e)); }
 function other_field(string $name,string $control,array $data): void {
     echo '<div data-other="'.e($control).'">';
@@ -36,12 +46,26 @@ public_header('booking');
       <p class="page-context">Request received</p><h2><?= e($confirmation['form_number']) ?></h2>
       <p>Requested appointment: <strong><?= e(human_date($confirmation['starts_at'])) ?> PHT</strong></p>
       <p>Received <?= e(human_date($confirmation['received_at'])) ?> PHT. Keep your form number. Our team will review your request and contact you once approved.</p>
-      <a href="index.php">Return to the company website ↗</a>
+      <div class="admin-actions my-3 no-print">
+        <button hidden type="button" class="btn btn-outline-primary" data-copy="<?= e($confirmation['form_number']) ?>">Copy reference</button>
+        <button type="button" class="btn btn-outline-primary" data-print>Print / Save receipt</button>
+      </div>
+      <?php if (!empty($current)): ?>
+        <p>Current status <?php badge($current['status']); ?></p>
+        <?php if (in_array($current['status'],['pending','approved'],true) && $current['starts_at']!==$confirmation['starts_at']): ?>
+          <p>Updated appointment <strong><?= e(human_date($current['starts_at'])) ?> PHT</strong></p>
+        <?php endif; ?>
+      <?php endif; ?>
+      <p class="small">This receipt is available in this browser for 30 minutes or until your next request.</p>
+      <div class="admin-actions no-print">
+        <a href="booking.php?receipt=1">Refresh status</a>
+        <a href="index.php">Return to the company website ↗</a>
+      </div>
     </section>
   <?php elseif (!$slots): ?>
     <p class="lede">There are no appointment times available online right now. <a href="index.php?page=contact">Contact our team</a> to discuss your project.</p>
   <?php else: ?>
-  <p class="lede">Choose an available time for an in-person consultation in Zamboanga City. We’ll confirm the appointment after reviewing your request.</p>
+  <p class="lede">Choose an available time for an in-person consultation in Zamboanga City. We’ll confirm the appointment after reviewing your request. Automated updates use SMS unless you select Viber.</p>
   <form method="post" class="stack booking-form">
     <?= csrf_input() ?>
     <div class="honeypot" aria-hidden="true"><label>Website <input name="website" tabindex="-1" autocomplete="off"></label></div>

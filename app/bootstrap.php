@@ -68,6 +68,10 @@ function date_input(array $data, string $key, bool $time = false, bool $required
     return $date->format($time ? 'Y-m-d H:i:s' : 'Y-m-d');
 }
 function human_date(string $date): string { return (new DateTimeImmutable($date))->format('M j, Y · g:i A'); }
+function reference_search(?string $query): ?string {
+    // Printed receipts issued before the CRF change must still be searchable.
+    return $query===null ? null : preg_replace('/^PSA-(?=\d{4}-\d+)/i','CRF-',$query);
+}
 function form_no(array $request): string { return sprintf('CRF-%s-%04d',substr($request['received_at'],0,4),$request['id']); }
 function redirect(string $to): never { header('Location: '.$to, true, 303); exit; }
 function method(): string { return $_SERVER['REQUEST_METHOD'] ?? 'GET'; }
@@ -94,7 +98,7 @@ function check_csrf(array $data): void {
 }
 function admin(): ?array {
     if (empty($_SESSION['admin_id'])) return null;
-    return one('SELECT id,email,role FROM admins WHERE id=? AND session_version=?',[$_SESSION['admin_id'],$_SESSION['version']]);
+    return one('SELECT id,email,role FROM admins WHERE id=? AND enabled=1 AND session_version=?',[$_SESSION['admin_id'],$_SESSION['version']]);
 }
 function require_admin(bool $owner = false): array {
     $user = admin();

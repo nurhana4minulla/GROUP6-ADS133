@@ -26,6 +26,7 @@ erDiagram
         int slot_id FK
         datetime received_at
         string status
+        string cancellation_reason
         int active_slot UK "generated and nullable"
         string client_name
         string client_kind
@@ -87,6 +88,7 @@ erDiagram
     ADMINS {
         int id PK
         string email UK
+        boolean enabled
         string role
     }
     ACTIVITY {
@@ -112,7 +114,7 @@ The physical schema is in [schema.sql](../database/schema.sql). Setup also appli
 
 | Relation | Primary key | Other candidate keys and relationships |
 | --- | --- | --- |
-| setup_state | name | Records one-time installation steps |
+| setup_state | name | Records installation steps and the latest message worker run in updated_at |
 | admins | id | email |
 | slots | id | starts_at |
 | requests | id | slot_id → slots, restrict. active_slot is a nullable conditional unique constraint |
@@ -129,6 +131,8 @@ The physical schema is in [schema.sql](../database/schema.sql). Setup also appli
 | activity | id | admin_id → admins, set null |
 | reset_tokens | token_hash | admin_id → admins, cascade |
 | rate_limits | scope, subject, bucket | subject is a hash of an account, number or IP |
+
+Pending and approved requests claim the unique active slot. Declined, cancelled and expired requests retain the historical slot ID with a null active claim. Rescheduling locks both slots, transfers the claim, records both times in activity and replaces queued appointment notifications in the same transaction. A meeting closes the rescheduling window. CRF numbers derive from receipt year and request ID. Account access changes increment session_version and revoke reset codes.
 
 ## Normalization walkthrough
 

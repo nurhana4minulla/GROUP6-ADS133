@@ -14,6 +14,13 @@ function search_result_url(array $entry): string {
         },
     };
 }
+function phone_links(string $phones): void {
+    foreach (preg_split('~\s*[/,;]\s*~',$phones) as $index=>$number) {
+        if ($index) echo ' / ';
+        $dial=preg_replace('/[\s().-]/','',$number);
+        echo preg_match('/^\+?[0-9]{7,15}$/D',$dial)?'<a href="tel:'.e($dial).'">'.e($number).'</a>':e($number);
+    }
+}
 function public_header(string $page): void {
     $links=['about'=>'Company','services'=>'Services','projects'=>'Projects','contact'=>'Contact','search'=>'Search'];
     ?>
@@ -36,7 +43,7 @@ function public_footer(array $company): void {
       <div><p class="footer-label">Office</p><p><?= e($company['contact']['description']??'') ?></p></div>
       <div><p class="footer-label">Contact</p>
       <?php if ($email=$company['email']['description']??null): ?><p><a href="mailto:<?= e($email) ?>"><?= e($email) ?></a></p><?php endif; ?>
-      <?php if ($phone=$company['phone']['description']??null): ?><p><?= e($phone) ?></p><?php endif; ?></div>
+      <?php if ($phone=$company['phone']['description']??null): ?><p><?php phone_links($phone); ?></p><?php endif; ?></div>
       <a class="footer-staff" href="admin.php">Staff sign-in <span aria-hidden="true">↗</span></a>
     </footer>
     <?php

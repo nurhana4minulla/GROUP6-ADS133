@@ -1,9 +1,10 @@
 CREATE TABLE IF NOT EXISTS setup_state (
- name VARCHAR(80) PRIMARY KEY
+ name VARCHAR(80) PRIMARY KEY, updated_at DATETIME NULL
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS admins (
  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, email VARCHAR(254) NOT NULL UNIQUE,
  password_hash VARCHAR(255) NOT NULL, role ENUM('owner','staff') NOT NULL DEFAULT 'staff',
+ enabled BOOLEAN NOT NULL DEFAULT 1,
  session_version INT UNSIGNED NOT NULL DEFAULT 1
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS slots (
@@ -12,8 +13,9 @@ CREATE TABLE IF NOT EXISTS slots (
 CREATE TABLE IF NOT EXISTS requests (
  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, slot_id INT UNSIGNED NOT NULL,
  received_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
- status ENUM('pending','approved','declined') NOT NULL DEFAULT 'pending',
- active_slot INT UNSIGNED GENERATED ALWAYS AS (CASE WHEN status <> 'declined' THEN slot_id END) STORED UNIQUE,
+ status ENUM('pending','approved','declined','cancelled','expired') NOT NULL DEFAULT 'pending',
+ cancellation_reason VARCHAR(255),
+ active_slot INT UNSIGNED GENERATED ALWAYS AS (CASE WHEN status IN ('pending','approved') THEN slot_id END) STORED UNIQUE,
  client_name VARCHAR(160) NOT NULL, client_kind ENUM('individual','company') NOT NULL,
  contact_person VARCHAR(160), mobile VARCHAR(30) NOT NULL, email VARCHAR(254),
  contact_method VARCHAR(40) NOT NULL, contact_other VARCHAR(160), site_area VARCHAR(160) NOT NULL,

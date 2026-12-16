@@ -4,6 +4,7 @@ function cms_screen(): void {
     $kind=choice($_GET,'kind',CONTENT_KINDS,false)??'portfolio';
     $id=isset($_GET['id'])?id($_GET['id']):null;
     $entry=$id?content_entry($kind,$id,true):[];
+    $core=core_entry($entry);
     $entries=content_list($kind,true);
     admin_title('Public website / Content management','Website CMS');
     ?>
@@ -15,19 +16,28 @@ function cms_screen(): void {
     <div class="split">
       <section class="panel table-responsive">
         <h2><?= e(ucfirst($kind)) ?> entries</h2>
+        <a class="btn btn-outline-primary mb-3" href="?tab=cms&amp;kind=<?= e($kind) ?>#entry-editor">New entry</a>
         <table class="table"><thead><tr><th scope="col">Title</th><th scope="col">State</th><th scope="col">Order</th></tr></thead>
         <tbody><?php foreach($entries as $item): ?>
-          <tr><td><a href="admin.php?tab=cms&amp;kind=<?= e($kind) ?>&amp;id=<?= (int)$item['id'] ?>"><?= e($item['title']) ?></a></td>
+          <tr><td><a href="admin.php?tab=cms&amp;kind=<?= e($kind) ?>&amp;id=<?= (int)$item['id'] ?>#entry-editor"><?= e($item['title']) ?><br><small>Edit</small></a></td>
           <td><?php badge($item['published']?'published':'draft'); ?></td><td><?= e($item['sort_order']) ?></td></tr>
         <?php endforeach; ?></tbody></table>
-        <a class="btn btn-outline-primary" href="admin.php?tab=cms&amp;kind=<?= e($kind) ?>">New entry</a>
+
       </section>
       <div class="stack">
-      <section class="panel"><h2><?= $id?'Edit entry':'Create entry' ?></h2>
-        <?php form_start('content',$id); ?>
+      <section class="panel" id="entry-editor" tabindex="-1"><h2><?= $id?'Edit entry':'Create entry' ?></h2>
+        <?php if ($id): ?>
+          <details class="mb-3"><summary>Preview saved entry</summary>
+            <h3><?= e($entry['title']) ?></h3><p><?= nl2br(e($entry['description'])) ?></p>
+            <?php foreach($entry['images'] as $image): ?><img class="img-fluid" src="<?= e(image_url($image)) ?>" alt="<?= e($image['alt']) ?>"><?php endforeach; ?>
+          </details>
+        <?php endif; form_start('content',$id); ?>
         <input type="hidden" name="kind" value="<?= e($kind) ?>">
         <?php input('Title','title',$entry['title']??'','text',true,180);
-        input('Slug (lowercase, hyphens allowed)','slug',$entry['slug']??'','text',true,100);
+        if ($core): ?>
+          <p>Essential company section · <?= e($entry['slug']) ?></p>
+          <input type="hidden" name="slug" value="<?= e($entry['slug']) ?>"><input type="hidden" name="published" value="1">
+        <?php else: input('Slug (lowercase, hyphens allowed)','slug',$entry['slug']??'','text',true,100); endif;
         textarea('Description','description',$entry['description']??'',10000,true);
         if($kind==='portfolio') {
             input('Category','category',$entry['category']??'','text',false,100);
@@ -35,9 +45,9 @@ function cms_screen(): void {
             input('Project date (if known)','project_date',$entry['project_date']??'','date');
         }
         input('Display order','sort_order',$entry['sort_order']??0,'number',true);
-        select_field('Publication','published',['1'=>'Published','0'=>'Unpublished'],$entry['published']??0,true);
+        if (!$core) select_field('Publication','published',['1'=>'Published','0'=>'Unpublished'],$entry['published']??0,true);
         button('Save entry'); ?></form>
-        <?php if($id): ?>
+        <?php if($id && !$core): ?>
           <form method="post" class="mt-3" data-cms-api><?= csrf_input() ?><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="kind" value="<?= e($kind) ?>">
             <button class="btn btn-outline-danger" name="action" value="delete_content" data-confirm="Delete this entry and remove its images from the website?">Delete entry</button>
           </form>
@@ -67,21 +77,35 @@ function cms_screen(): void {
 }
 function messages_screen(): void {
     $templates=rows('SELECT * FROM message_templates ORDER BY event');
-    $messages=rows('SELECT m.*,r.id AS form_id,r.received_at FROM messages m JOIN requests r ON r.id=m.request_id ORDER BY m.id DESC LIMIT 200');
+    $status=choice($_GET,'status',['queued','sending','failed','sent','simulated','cancelled'],false);
+    $last=one("SELECT updated_at FROM setup_state WHERE name='message-worker'")['updated_at']??null;
+    $date=date_input($_GET,'date',false,false);
+    $sql='SELECT m.*,r.id AS form_id,r.received_at FROM messages m JOIN requests r ON r.id=m.request_id WHERE 1=1';
+    $params=[];
+    if ($status) { $sql.=' AND m.status=?'; $params[]=$status; }
+    if ($date) {
+        $sql.=' AND m.due_at>=? AND m.due_at<DATE_ADD(?,INTERVAL 1 DAY)';
+        array_push($params,$date,$date);
+    }
+    $messages=rows($sql.' ORDER BY m.id DESC LIMIT 51 OFFSET '.page_offset(),$params);
     admin_title('Communication / SMS and Viber','Messages');
     ?>
+    <form class="filterbar mb-3" method="get"><input type="hidden" name="tab" value="messages">
+    <?php input('Due date','date',$date,'date'); select_field('Message status','status',['queued','sending','failed','sent','simulated','cancelled'],$status); button('Refresh'); ?>
+    <a class="btn btn-outline-secondary" href="?tab=messages">Clear</a></form>
+    <p>Last worker run · <?= $last?e(human_date($last)).' PHT':'No run recorded' ?></p>
     <p>Delivery mode <strong><?= config()['message_mode']==='live'?'Live gateway':'Demo log' ?></strong></p>
     <div class="split">
       <section class="panel table-responsive"><h2>Send log</h2>
       <table class="table"><thead><tr><th scope="col">Form</th><th scope="col">Message</th><th scope="col">Due</th><th scope="col">State</th></tr></thead><tbody>
-      <?php foreach($messages as $m): ?>
+      <?php foreach(array_slice($messages,0,50) as $m): ?>
         <tr><td><a href="admin.php?tab=request&amp;id=<?= (int)$m['form_id'] ?>"><?= e(form_no(['id'=>$m['form_id'],'received_at'=>$m['received_at']])) ?></a></td>
         <td><strong><?= e(ucfirst(str_replace('_',' ',$m['event']))) ?> · <?= e(strtoupper($m['channel'])) ?></strong><br><?= e($m['body']) ?></td>
         <td><?= e(human_date($m['due_at'])) ?></td><td><?php badge($m['status']); ?>
         <?php if($m['processed_at']): ?><br><small><?= e(human_date($m['processed_at'])) ?></small><?php endif; ?>
         <?php if($m['error']): ?><br><small><?= e($m['error']) ?></small><?php endif; ?></td></tr>
       <?php endforeach; ?>
-      </tbody></table><?php if(!$messages): ?><p>No messages have been queued.</p><?php endif; ?></section>
+      </tbody></table><?php if(!$messages): ?><p>No matching messages.</p><?php endif; pagination(count($messages)>50); ?></section>
       <section class="panel"><h2>Message templates</h2>
       <p class="small">Available fields <code>{form}</code>, <code>{appointment}</code>, and <code>{visit}</code> for site visits.</p>
       <?php foreach($templates as $t): ?>
@@ -94,20 +118,43 @@ function messages_screen(): void {
     <?php
 }
 function activity_screen(): void {
-    $list=rows('SELECT a.*,u.email FROM activity a LEFT JOIN admins u ON u.id=a.admin_id ORDER BY a.id DESC LIMIT 200');
+    $q=field($_GET,'q',100);
+    $date=date_input($_GET,'date',false,false);
+    $sql='SELECT a.*,u.email FROM activity a LEFT JOIN admins u ON u.id=a.admin_id WHERE 1=1';
+    $params=[];
+    if ($q) {
+        $sql.=' AND (a.action LIKE ? OR a.target LIKE ? OR u.email LIKE ?)';
+        $params=array_fill(0,3,'%'.$q.'%');
+    }
+    if ($date) {
+        $sql.=' AND a.happened_at>=? AND a.happened_at<DATE_ADD(?,INTERVAL 1 DAY)';
+        array_push($params,$date,$date);
+    }
+    $list=rows($sql.' ORDER BY a.id DESC LIMIT 51 OFFSET '.page_offset(),$params);
     admin_title('Operations / Audit trail','Activity');
     ?>
+    <form method="get" class="filterbar mb-3"><input type="hidden" name="tab" value="activity">
+      <?php input('Account, action or record','q',$q); input('Date','date',$date,'date'); button('Filter'); ?>
+      <a class="btn btn-outline-secondary" href="?tab=activity">Clear</a>
+    </form>
     <section class="panel table-responsive"><table class="table"><thead><tr><th scope="col">Time</th><th scope="col">Account</th><th scope="col">Action</th><th scope="col">Record</th></tr></thead>
-    <tbody><?php foreach($list as $a): ?><tr><td><?= e(human_date($a['happened_at'])) ?></td><td><?= e($a['email']??'System') ?></td><td><?= e($a['action']) ?></td><td><?= e($a['target']) ?></td></tr><?php endforeach; ?></tbody>
-    </table></section>
+    <tbody><?php foreach(array_slice($list,0,50) as $a): ?><tr><td><?= e(human_date($a['happened_at'])) ?></td><td><?= e($a['email']??'System') ?></td><td><?= e($a['action']) ?></td><td><?= e($a['target']) ?></td></tr><?php endforeach; ?></tbody>
+    </table><?php if(!$list): ?><p>No matching activity.</p><?php endif; pagination(count($list)>50); ?></section>
     <?php
 }
 function accounts_screen(array $user,?string $code): void {
-    $accounts=rows('SELECT email,role FROM admins ORDER BY role,email');
+    $accounts=rows('SELECT id,email,role,enabled FROM admins ORDER BY role,email');
     admin_title('Access / Owner controls','Accounts');
     ?>
     <div class="split">
-      <section class="panel"><h2>Staff accounts</h2><ul><?php foreach($accounts as $account): ?><li><?= e($account['email']) ?> · <?= e($account['role']) ?></li><?php endforeach; ?></ul></section>
+      <section class="panel"><h2>Staff accounts</h2><ul><?php foreach($accounts as $account): ?><li><?= e($account['email']) ?> · <?= e($account['role']) ?>
+        <?php if ($account['role']==='staff'): ?>
+          <form method="post" class="mb-3"><?= csrf_input() ?>
+            <input type="hidden" name="action" value="access"><input type="hidden" name="id" value="<?= (int)$account['id'] ?>">
+            <?php badge($account['enabled']?'active':'inactive'); ?>
+            <button class="btn btn-link" name="enabled" value="<?= $account['enabled']?'0':'1' ?>" data-confirm="Change access for <?= e($account['email']) ?>?"><?= $account['enabled']?'Deactivate':'Reactivate' ?></button>
+          </form>
+        <?php endif; ?></li><?php endforeach; ?></ul></section>
       <div class="stack"><section class="panel"><h2>Add staff</h2>
         <?php form_start('staff'); input('Email','email','','email',true,254); input('Initial password (12–72 characters)','password','','password',true,72); button('Create account'); ?></form>
       </section>

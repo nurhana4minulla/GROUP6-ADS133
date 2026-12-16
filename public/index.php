@@ -140,7 +140,7 @@ $filtered=$category ? array_values(array_filter($projects,static fn($work)=>$wor
   <p class="lede"><?= e($company['contact']['description']??'') ?></p>
   <dl class="contact-list">
     <?php if ($email=$company['email']['description']??null): ?><div><dt>Email</dt><dd><a href="mailto:<?= e($email) ?>"><?= e($email) ?></a></dd></div><?php endif; ?>
-    <?php if ($phone=$company['phone']['description']??null): ?><div><dt>Phone</dt><dd><?= e($phone) ?></dd></div><?php endif; ?>
+    <?php if ($phone=$company['phone']['description']??null): ?><div><dt>Phone</dt><dd><?php phone_links($phone); ?></dd></div><?php endif; ?>
   </dl>
   <a class="text-arrow" href="booking.php">Book an appointment <span aria-hidden="true">↗</span></a>
 </section>

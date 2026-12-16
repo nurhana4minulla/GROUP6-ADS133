@@ -9,7 +9,7 @@ const SHAPES = ['Rectangular','L-Shape','Freeform','Custom','Other'];
 const FEATURES = ['Jacuzzi / Spa','Kiddie Pool','Waterfall','Water Curtain','Fountain','Pool Lighting','Pool Heating','Automatic Pool Cover','Salt Chlorination','Filtration System','Automatic Dosing System','Other'];
 const FACILITIES = ['None','Existing Pool','Existing Water System','Existing Electrical System','Existing Pump Room','Existing Plumbing','Other'];
 const ACCESS = ['Easily Accessible','Limited Access','Difficult Access'];
-const EVENTS = ['confirmation','appointment_reminder','site_reminder','ongoing','completed'];
+const EVENTS = ['confirmation','cancelled','rescheduled','appointment_reminder','site_reminder','ongoing','completed'];
 
 function availability(): array {
     return rows("SELECT s.id,s.starts_at FROM slots s LEFT JOIN requests r ON r.active_slot=s.id
@@ -70,23 +70,29 @@ function submit_request(array $data): array {
         return $request + $time + ['form_number'=>form_no($request)];
     });
 }
-function request_list(array $filter): array {
+function request_list(array $filter,bool $extra=false): array {
     $sql = 'SELECT r.*,s.starts_at,m.outcome,v.starts_at AS visit,p.status AS project_status FROM requests r JOIN slots s ON s.id=r.slot_id
         LEFT JOIN meetings m ON m.request_id=r.id LEFT JOIN site_visits v ON v.request_id=r.id LEFT JOIN projects p ON p.request_id=r.id WHERE 1=1';
     $params = [];
-    if ($q = field($filter,'q',100)) {
+    if (($filter['unmet']??false)===true) $sql.=' AND m.request_id IS NULL';
+    if ($q = reference_search(field($filter,'q',100))) {
         $sql .= " AND (CONCAT('CRF-',YEAR(r.received_at),'-',LPAD(r.id,GREATEST(4,LENGTH(r.id)),'0')) LIKE ? OR r.client_name LIKE ?)";
         $params[] = '%'.$q.'%'; $params[] = '%'.$q.'%';
     }
     if ($date = date_input($filter,'date',false,false)) { $sql .= ' AND r.received_at>=? AND r.received_at<DATE_ADD(?,INTERVAL 1 DAY)'; array_push($params,$date,$date); }
-    if ($status = choice($filter,'status',['pending','approved','declined','inquiry'],false)) {
+    if ($status = choice($filter,'status',['pending','approved','declined','inquiry','expired','cancelled'],false)) {
         $sql .= $status === 'inquiry' ? " AND m.outcome='inquiry'" : ' AND r.status=?';
         if ($status !== 'inquiry') $params[]=$status;
     }
-    if ($period = choice($filter,'period',['upcoming','past'],false)) $sql .= $period==='upcoming'?' AND s.starts_at>=NOW()':' AND s.starts_at<NOW()';
+    if ($period = choice($filter,'period',['upcoming','past','today'],false)) {
+        $sql .= match($period) {
+            'today'=>' AND s.starts_at>=CURDATE() AND s.starts_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)',
+            'upcoming'=>' AND s.starts_at>=NOW()', default=>' AND s.starts_at<NOW()'
+        };
+    }
     $page = max(1,min(10000,(int)($filter['page'] ?? 1)));
     $offset = 50*($page-1);
-    return rows($sql.' ORDER BY '.($period==='upcoming'?'s.starts_at ASC':'r.received_at DESC').",r.id DESC LIMIT 50 OFFSET $offset",$params);
+    return rows($sql.' ORDER BY '.($period==='upcoming'?'s.starts_at ASC':'r.received_at DESC').",r.id DESC LIMIT ".($extra?51:50)." OFFSET $offset",$params);
 }
 function request_detail(int $id): array {
     $request = one('SELECT r.*,s.starts_at FROM requests r JOIN slots s ON s.id=r.slot_id WHERE r.id=?',[$id]);
@@ -109,7 +115,12 @@ function schedule_message(array $request, string $event, ?string $date = null): 
     $template = one('SELECT body FROM message_templates WHERE event=?',[$event])['body'];
     $body = strtr($template,['{form}'=>form_no($request),'{appointment}'=>human_date($request['starts_at']),'{visit}'=>$date ? human_date($date) : '']);
     if (mb_strlen($body)>600) fail('The resulting message is too long. Shorten its template.');
-    $occurrence=$event==='site_reminder' ? $date : '';
+    $occurrence=match($event) {
+        'site_reminder'=>$date,
+        'rescheduled'=>bin2hex(random_bytes(9)),
+        'appointment_reminder'=>$request['starts_at'],
+        default=>''
+    };
     if ($event==='site_reminder')
         run("UPDATE messages SET status='cancelled',processed_at=NOW() WHERE request_id=? AND event=? AND occurrence<>? AND status='queued'",[$request['id'],$event,$occurrence]);
     run("INSERT INTO messages(request_id,event,occurrence,due_at,expires_at,channel,recipient,body) VALUES (?,?,?,?,?,?,?,?)
@@ -136,6 +147,48 @@ function decision(array $user, int $id, string $decision): void {
         audit($user,$decision,form_no($request));
     });
 }
+// Never replace a queued notification while a worker is already delivering it.
+function retire_appointment_messages(int $id): void {
+    $messages=rows("SELECT status FROM messages WHERE request_id=? AND event IN
+        ('confirmation','rescheduled','appointment_reminder') AND status IN ('queued','sending') FOR UPDATE",[$id]);
+    if (in_array('sending',array_column($messages,'status'),true)) fail('A notification is being sent. Try again shortly.',409);
+    run("UPDATE messages SET status='cancelled',processed_at=NOW() WHERE request_id=?
+        AND event IN ('confirmation','rescheduled','appointment_reminder') AND status='queued'",[$id]);
+}
+function change_appointment(array $user,int $id,string $action,array $data): void {
+    $destination=$action==='reschedule'?id($data['slot_id']??null):null;
+    $reason=$destination?null:field($data,'reason',255,true);
+    tx(function () use ($user,$id,$destination,$reason,$data) {
+        $current=one('SELECT slot_id FROM requests WHERE id=?',[$id]);
+        if (!$current) fail('Request not found.',404);
+        $old=(int)$current['slot_id'];
+        if (isset($data['previous_slot']) && id($data['previous_slot'])!==$old) fail('Appointment changed. Refresh this page.',409);
+        // Acquire both slots in the same order for concurrent transfers.
+        $slots=array_column(rows('SELECT * FROM slots WHERE id IN (?,?) ORDER BY id FOR UPDATE',[$old,$destination]),null,'id');
+        $request=one('SELECT * FROM requests WHERE id=? FOR UPDATE',[$id]);
+        if ((int)$request['slot_id']!==$old || $request['status']!=='approved' ||
+            one('SELECT request_id FROM meetings WHERE request_id=? FOR UPDATE',[$id]))
+            fail('Only approved appointments without a recorded meeting can change.',409);
+        $request['starts_at']=$slots[$old]['starts_at'];
+        retire_appointment_messages($id);
+        $target=form_no($request).' '.$request['starts_at'];
+        if ($destination) {
+            $slot=$slots[$destination]??null;
+            if (!$slot || !$slot['is_open'] || $slot['starts_at']<=date('Y-m-d H:i:s') ||
+                one('SELECT id FROM requests WHERE active_slot=? FOR UPDATE',[$destination]))
+                fail('Choose an available future slot.',409);
+            run('UPDATE requests SET slot_id=? WHERE id=?',[$destination,$id]);
+            $request['starts_at']=$slot['starts_at'];
+            schedule_message($request,'rescheduled');
+            schedule_message($request,'appointment_reminder',$request['starts_at']);
+            audit($user,'reschedule',$target.' to '.$request['starts_at']);
+        } else {
+            run("UPDATE requests SET status='cancelled',cancellation_reason=? WHERE id=?",[$reason,$id]);
+            schedule_message($request,'cancelled');
+            audit($user,'cancel appointment',$target);
+        }
+    });
+}
 function save_slot(array $user, array $data, ?int $id): int {
     $open = choice($data,'is_open',['0','1']) === '1';
     $time = date_input($data,'starts_at',true);
@@ -144,6 +197,8 @@ function save_slot(array $user, array $data, ?int $id): int {
             $old = one('SELECT * FROM slots WHERE id=? FOR UPDATE',[$id]);
             if (!$old) fail('Slot not found.',404);
             if ($old['starts_at']!==$time && one('SELECT id FROM requests WHERE slot_id=? LIMIT 1',[$id])) fail('A requested slot keeps its original time. Close it and create a new slot.',409);
+            if (one('SELECT id FROM requests WHERE active_slot=? FOR UPDATE',[$id]))
+                fail('Manage this appointment from its request.',409);
             if ($time!==$old['starts_at'] && $time<=date('Y-m-d H:i:s')) fail('Choose a future time.');
             run('UPDATE slots SET starts_at=?,is_open=? WHERE id=?',[$time,(int)$open,$id]);
         } else {
@@ -155,11 +210,40 @@ function save_slot(array $user, array $data, ?int $id): int {
         return $id;
     });
 }
+function create_slot_series(array $user,array $data): int {
+    $first=new DateTimeImmutable(date_input($data,'from'));
+    $last=new DateTimeImmutable(date_input($data,'through'));
+    if ($last<$first || $last>$first->modify('+30 days')) fail('Choose a date range of at most 31 days.');
+    $days=options_input($data,'weekdays',['1','2','3','4','5','6','7']);
+    $times=preg_split('/[\\s,]+/',field($data,'times',90,true),-1,PREG_SPLIT_NO_EMPTY);
+    $times=array_values(array_unique($times));
+    if (!$days || count($times)>8) fail('Choose weekdays and enter up to eight times.');
+    foreach ($times as $time) {
+        if (!preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D',$time)) fail('Use 24-hour times such as 09:00 and 14:00.');
+    }
+    return tx(function () use ($user,$first,$last,$days,$times) {
+        $now=date('Y-m-d H:i:s');
+        $created=0;
+        sort($times);
+        for ($day=$first;$day<=$last;$day=$day->modify('+1 day')) {
+            if (!in_array($day->format('N'),$days,true)) continue;
+            foreach ($times as $time) {
+                $start=$day->format('Y-m-d').' '.$time.':00';
+                if ($start<=$now) continue;
+                // A repeated series must leave existing slots and their open state alone.
+                $created+=run('INSERT INTO slots(starts_at) VALUES (?) ON DUPLICATE KEY UPDATE id=id',[$start])->rowCount();
+            }
+        }
+        if ($created) audit($user,'create slot series',$first->format('Y-m-d').' to '.$last->format('Y-m-d').' ('.$created.')');
+        return $created;
+    });
+}
 function record_meeting(array $user,int $id,array $data): void {
     $outcome = choice($data,'outcome',['proceed','inquiry']);
     $access = choice($data,'accessibility',ACCESS,false);
     $address = field($data,'full_address',255);
     $notes = field($data,'meeting_notes',3000);
+    $early=($data['met_early']??'')==='1';
     $needsVisit = ($data['needs_visit'] ?? '') === '1';
     $visit = $needsVisit && $outcome==='proceed' ? date_input($data,'visit',true) : null;
     $facilities=null;
@@ -169,10 +253,18 @@ function record_meeting(array $user,int $id,array $data): void {
         if (in_array('None',$facilities,true) && count($facilities)>1) fail('Choose “None” by itself for existing facilities.');
         if (in_array('Other',$facilities,true)) $facilityOther=field($data,'facility_other',160,true);
     }
-    tx(function () use ($user,$id,$outcome,$access,$address,$notes,$visit,$facilities,$facilityOther) {
+    tx(function () use ($user,$id,$outcome,$access,$address,$notes,$visit,$facilities,$facilityOther,$early) {
         $locked = one('SELECT status FROM requests WHERE id=? FOR UPDATE',[$id]);
         if (!$locked || $locked['status'] !== 'approved') fail('Approve the appointment before recording its meeting.',409);
         $request = request_detail($id);
+        if (($request['project']['status']??null)==='ongoing')
+            fail('While the project is ongoing, make changes under Update project.',409);
+        if (!$request['meeting']) {
+            if ($request['starts_at']>date('Y-m-d H:i:s') && !$early) fail('Confirm the meeting has already taken place.',409);
+            retire_appointment_messages($id);
+        }
+        if ($visit && ($request['project']['status']??null)==='completed' && $visit!==($request['meeting']['visit']??null))
+            fail('A completed project cannot have a new site visit.',409);
         if ($request['project'] && $outcome==='inquiry') fail('This request already has a project.',409);
         $previousVisit=$request['meeting']['visit']??null;
         if ($previousVisit && $visit!==$previousVisit) {
@@ -183,7 +275,7 @@ function record_meeting(array $user,int $id,array $data): void {
         }
         if ($visit && $visit!==$previousVisit) {
             if ($visit<=date('Y-m-d H:i:s')) fail('Choose a future site visit time.');
-            if ($visit<=$request['starts_at']) fail('Choose a site visit time after the appointment.');
+            if ($visit<=($request['meeting']['recorded_at']??date('Y-m-d H:i:s'))) fail('Choose a site visit time after the appointment.');
         }
         run('INSERT INTO meetings(request_id,outcome,accessibility,full_address,notes) VALUES (?,?,?,?,?)
             ON DUPLICATE KEY UPDATE outcome=VALUES(outcome),accessibility=VALUES(accessibility),full_address=VALUES(full_address),notes=VALUES(notes)',[$id,$outcome,$access,$address,$notes]);
@@ -208,10 +300,32 @@ function save_project(array $user,int $id,array $data): void {
     $completed=$status==='completed'?date_input($data,'completed_on'):null;
     if ($completed && $completed<$started) fail('Completion cannot be earlier than the start date.');
     $notes=field($data,'project_notes',3000);
-    tx(function () use ($user,$id,$status,$started,$completed,$notes) {
+    $cancelVisit=($data['cancel_visit']??'')==='1';
+    $visitReason=$cancelVisit?field($data,'visit_reason',255,true):null;
+    tx(function () use ($user,$id,$status,$started,$completed,$notes,$visitReason) {
         if (!one('SELECT id FROM requests WHERE id=? FOR UPDATE',[$id])) fail('Request not found.',404);
         $request=request_detail($id);
         if ($request['status']!=='approved' || ($request['meeting']['outcome']??null)!=='proceed') fail('Record a proceeding meeting first.',409);
+        $meetingDay=substr($request['meeting']['recorded_at'],0,10);
+        $today=date('Y-m-d');
+        if ($started<$meetingDay || $started>$today || ($completed && $completed>$today))
+            fail('Use dates from the recorded meeting through today.');
+        $visit=$request['meeting']['visit']??null;
+        if ($visitReason!==null) {
+            if (!$visit || ($request['project']['status']??null)!=='ongoing' || $visit<=date('Y-m-d H:i:s'))
+                fail('There is no future site visit to cancel.',409);
+            $reminder=one("SELECT status FROM messages WHERE request_id=? AND event='site_reminder' AND occurrence=? FOR UPDATE",[$id,$visit]);
+            if (($reminder['status']??null)==='sending') fail('The site visit reminder is being sent. Try again shortly.',409);
+            run('DELETE FROM site_visits WHERE request_id=?',[$id]);
+            run("UPDATE messages SET status='cancelled',processed_at=NOW() WHERE request_id=? AND event='site_reminder' AND status='queued'",[$id]);
+            // Keep the reason with the project and the original visit time in the audit trail.
+            $notes=trim(($notes??'')."\n\nSite visit cancelled (".human_date($visit)." PHT) — ".$visitReason);
+            if (mb_strlen($notes)>3000) fail('Leave room in the project notes for the visit cancellation.');
+            audit($user,'cancel site visit',form_no($request).' '.$visit);
+            $visit=null;
+        }
+        if ($completed && $visit && ($visit>date('Y-m-d H:i:s') || $completed<substr($visit,0,10)))
+            fail('Resolve the scheduled site visit before completing this project.',409);
         $previous=$request['project']['status']??null;
         if ((!$previous && $status!=='ongoing') || ($previous==='completed' && $status!=='completed')) fail('A project starts as ongoing and can then be completed.',409);
         run('INSERT INTO projects(request_id,status,started_on,completed_on,notes) VALUES (?,?,?,?,?)
