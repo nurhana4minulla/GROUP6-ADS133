@@ -46,9 +46,19 @@ for (const form of document.forms) {
                 input.required = show;
             }
         }
+        for (const item of form.querySelectorAll('[data-contact-detail]')) {
+            const method = item.dataset.contactDetail;
+            const checked = [...form.querySelectorAll('input[name="contact_method[]"]:checked')]
+                .some((input) => input.value === method);
+            item.hidden = !checked;
+            for (const input of item.querySelectorAll('input, select, textarea')) {
+                input.disabled = !checked;
+                input.required = checked;
+            }
+        }
         const email = form.elements.namedItem('email');
-        const contact = form.elements.namedItem('contact_method');
-        if (email && contact) email.required = contact.value === 'Email';
+        const emailMethods = form.querySelectorAll('input[name="contact_method[]"]:checked');
+        if (email) email.required = [...emailMethods].some((input) => input.value === 'Email');
         const started = form.elements.namedItem('started_on');
         const completed = form.elements.namedItem('completed_on');
         if (started && completed && /^\d{4}-\d{2}-\d{2}$/.test(started.value)) {
@@ -64,6 +74,70 @@ for (const form of document.forms) {
         if (details) details.open = true;
     }, true);
     update();
+}
+for (const form of document.querySelectorAll('.booking-form')) {
+    const steps = [...form.querySelectorAll('[data-booking-step]')];
+    const indicators = [...form.querySelectorAll('[data-step-indicator]')];
+    const status = form.querySelector('[data-step-status]');
+    const labels = ['Appointment time', 'Client information', 'Project information', 'Optional pool and site details'];
+    const contactMethods = [...form.querySelectorAll('input[name="contact_method[]"]')];
+    if (!steps.length) continue;
+
+    let active = 0;
+    form.noValidate = true;
+    const showStep = (index, shouldFocus = false) => {
+        active = Math.max(0, Math.min(index, steps.length - 1));
+        steps.forEach((step, stepIndex) => {
+            step.hidden = stepIndex !== active;
+            step.setAttribute('aria-hidden', String(stepIndex !== active));
+        });
+        indicators.forEach((indicator, stepIndex) => {
+            if (stepIndex === active) indicator.setAttribute('aria-current', 'step');
+            else indicator.removeAttribute('aria-current');
+            if (stepIndex < active) indicator.dataset.complete = 'true';
+            else delete indicator.dataset.complete;
+        });
+        if (status) status.textContent = `Step ${active + 1} of ${steps.length}: ${labels[active]}`;
+        if (shouldFocus) {
+            steps[active].scrollIntoView({behavior: motionAllowed.matches ? 'smooth' : 'instant', block: 'start'});
+            steps[active].querySelector('legend,summary,h2')?.focus({preventScroll: true});
+        }
+    };
+    const invalidControl = (step) => [...step.querySelectorAll('input,select,textarea')]
+        .find((control) => !control.disabled && !control.checkValidity());
+    const updateContactMethodValidity = () => {
+        const selected = contactMethods.some((input) => input.checked);
+        contactMethods.forEach((input) => input.setCustomValidity(selected ? '' : 'Select at least one preferred contact method.'));
+    };
+    contactMethods.forEach((input) => input.addEventListener('change', updateContactMethodValidity));
+    updateContactMethodValidity();
+
+    form.querySelectorAll('[data-step-next]').forEach((button) => {
+        button.addEventListener('click', () => {
+            const invalid = invalidControl(steps[active]);
+            if (invalid) {
+                invalid.reportValidity();
+                invalid.focus();
+                return;
+            }
+            showStep(active + 1, true);
+        });
+    });
+    form.querySelectorAll('[data-step-prev]').forEach((button) => {
+        button.addEventListener('click', () => showStep(active - 1, true));
+    });
+    form.addEventListener('submit', (event) => {
+        for (let stepIndex = 0; stepIndex < steps.length; stepIndex++) {
+            const invalid = invalidControl(steps[stepIndex]);
+            if (!invalid) continue;
+            event.preventDefault();
+            showStep(stepIndex, true);
+            invalid.reportValidity();
+            invalid.focus();
+            return;
+        }
+    });
+    showStep(0);
 }
 const motionAllowed = window.matchMedia('(prefers-reduced-motion: no-preference)');
 const publicMain = document.querySelector('.public #main');
@@ -367,4 +441,29 @@ if (staffMenuToggle) {
             staffMenuToggle.focus();
         }
     });
+}
+const templatePreviewDialog = document.querySelector('[data-template-preview-dialog]');
+if (templatePreviewDialog && typeof templatePreviewDialog.showModal === 'function') {
+    const previewContent = templatePreviewDialog.querySelector('[data-template-preview-content]');
+    const examples = {
+        form: 'PSA-2026-0001',
+        appointment: 'January 15, 2027 at 9:00 AM PHT',
+        visit: 'January 17, 2027 at 10:00 AM PHT',
+        reason: 'Weather conditions',
+        rebook_link: 'https://example.com/rebook'
+    };
+    for (const template of document.querySelectorAll('.message-template')) {
+        const editor = template.querySelector('textarea[name="body"]');
+        const count = template.querySelector('[data-template-count]');
+        const updateCount = () => {
+            if (count) count.textContent = editor.value.length + ' / 800 characters';
+        };
+        editor.addEventListener('input', updateCount);
+        template.querySelector('[data-template-preview]')?.addEventListener('click', () => {
+            previewContent.textContent = editor.value.replace(/\{(form|appointment|visit|reason|rebook_link)\}/g, (field, key) => examples[key]);
+            templatePreviewDialog.showModal();
+        });
+        updateCount();
+    }
+    templatePreviewDialog.querySelector('[data-template-preview-close]')?.addEventListener('click', () => templatePreviewDialog.close());
 }

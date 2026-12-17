@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const CONTACT = ['Call','SMS','Messenger','Email','Viber','Other'];
+const CONTACT = ['Call','SMS','Viber','Email','Facebook Messenger','Other'];
 const TYPES = ['Residential Pool','Commercial Pool','Resort / Hotel','Government Project','School / Institutional','Water Supply / Drilling','Water Treatment System','Swimming Pool Renovation','Pool Equipment Supply','Pool Maintenance','Solar / Electrical System','Other'];
 const NATURE = ['New Construction','Renovation / Rehabilitation','Supply Only','Design Only','Design & Construction','Installation Only','Repair / Replacement','Consultation','Other'];
 const POOL_TYPES = ['Skimmer','Overflow','Infinity','Indoor','Outdoor','Other'];
@@ -38,13 +38,46 @@ function rebook_prefill(array $original): array {
     $featureOther = array_column($original['features'] ?? [],'other_detail','feature')['Other'] ?? null;
     $facilities = array_column($original['facilities'] ?? [],'facility');
     $facilityOther = array_column($original['facilities'] ?? [],'other_detail','facility')['Other'] ?? null;
+    $nameParts=preg_split('/\s+/',trim((string)$original['client_name']),2);
+    $personParts=preg_split('/\s+/',trim((string)$original['contact_person']),2);
+    $methods=[];
+    if (is_string($original['contact_method'])) {
+        foreach (explode(',',$original['contact_method']) as $method) {
+            $method=trim($method);
+            if ($method==='Mobile Call / SMS') {
+                $methods[]='Call';
+                $methods[]='SMS';
+                continue;
+            }
+            if ($method==='Messenger') $method='Facebook Messenger';
+            if ($method!=='' && in_array($method,CONTACT,true)) $methods[]=$method;
+        }
+    }
+    $messengerDetail=null;
+    $contactOther=$original['contact_other'] ?? null;
+    if ($contactOther) {
+        if (preg_match('/(?:^|; )Facebook Messenger: (.*?)(?=; Other: |$)/',$contactOther,$match)) {
+            $messengerDetail=trim($match[1]);
+        }
+        if (preg_match('/(?:^|; )Other: (.*)$/',$contactOther,$match)) {
+            $contactOther=trim($match[1]);
+        } elseif (str_starts_with($contactOther,'Facebook Messenger: ')) {
+            $contactOther=null;
+        }
+    }
     return [
         'client_kind'=>$original['client_kind'],
         'client_name'=>$original['client_name'],
+        'company_name'=>$original['client_kind']==='company'?$original['client_name']:null,
+        'first_name'=>$original['client_kind']==='individual'?($nameParts[0]??null):null,
+        'last_name'=>$original['client_kind']==='individual'?($nameParts[1]??null):null,
         'contact_person'=>$original['contact_person'],
+        'contact_person_first_name'=>$original['client_kind']==='company'?($personParts[0]??null):null,
+        'contact_person_last_name'=>$original['client_kind']==='company'?($personParts[1]??null):null,
         'mobile'=>$original['mobile'],
-        'contact_method'=>$original['contact_method'],
-        'contact_other'=>$original['contact_other'],
+        'contact_method'=>$methods,
+        'messenger_detail'=>$messengerDetail,
+        'contact_other'=>$contactOther,
         'email'=>$original['email'],
         'site_area'=>$original['site_area'],
         'project_name'=>$original['project_name'],
@@ -77,16 +110,64 @@ function submit_request(array $data): array {
         }
     }
     $slot = id($data['slot_id'] ?? null);
-    $name = field($data,'client_name',160,true);
     $kind = choice($data,'client_kind',['individual','company']);
-    $person = field($data,'contact_person',160,$kind === 'company');
+    if ($kind === 'company') {
+        $name = field($data,'company_name',160,false) ?? field($data,'client_name',160,true);
+        $firstPerson = field($data,'contact_person_first_name',160,false);
+        $lastPerson = field($data,'contact_person_last_name',160,false);
+        if ($firstPerson===null && $lastPerson===null) $person=field($data,'contact_person',160,true);
+        else {
+            if ($firstPerson===null || $lastPerson===null) fail('Enter both the representative first and last name.');
+            $person=trim($firstPerson.' '.$lastPerson);
+        }
+    } else {
+        $firstName = field($data,'first_name',160,false);
+        $lastName = field($data,'last_name',160,false);
+        if ($firstName===null && $lastName===null) $name=field($data,'client_name',160,true);
+        else {
+            if ($firstName===null || $lastName===null) fail('Enter both first and last name.');
+            $name=trim($firstName.' '.$lastName);
+        }
+        $person = null;
+    }
     $mobile = preg_replace('/[\s()-]/','',field($data,'mobile',30,true));
     if (!preg_match('/^(?:09|\+639|639)\d{9}$/D',$mobile)) fail('Enter a valid Philippine mobile number.');
     if (str_starts_with($mobile,'09')) $mobile = '+63'.substr($mobile,1);
     if (str_starts_with($mobile,'63')) $mobile = '+'.$mobile;
-    $contact = choice($data,'contact_method',CONTACT);
-    $contactOther = $contact === 'Other' ? field($data,'contact_other',160,true) : null;
-    $email = field($data,'email',254,$contact === 'Email');
+    $rawContacts = $data['contact_method'] ?? null;
+    if (is_array($rawContacts)) {
+        if (count($rawContacts)>count(CONTACT)) fail('Check the preferred contact methods.');
+        $contacts=[];
+        foreach ($rawContacts as $method) {
+            if (!is_string($method)) fail('Invalid preferred contact method.');
+            $normalised=match ($method) {
+                'Mobile Call / SMS'=>['Call','SMS'],
+                'Messenger'=>['Facebook Messenger'],
+                default=>in_array($method,CONTACT,true)?[$method]:fail('Invalid preferred contact method.')
+            };
+            array_push($contacts,...$normalised);
+        }
+        $contacts=array_values(array_unique($contacts));
+    } elseif (is_string($rawContacts) && $rawContacts !== '') {
+        $contacts = match ($rawContacts) {
+            'Call','SMS','Facebook Messenger','Email','Viber','Other'=>[$rawContacts],
+            'Mobile Call / SMS'=>['Call','SMS'],
+            'Messenger'=>['Facebook Messenger'],
+            default=>fail('Invalid preferred contact method.')
+        };
+    } else {
+        fail('Choose at least one preferred contact method.');
+    }
+    if (in_array('Messenger',$contacts,true)) {
+        $contacts=array_values(array_diff($contacts,['Messenger']));
+        if (!in_array('Facebook Messenger',$contacts,true)) $contacts[]='Facebook Messenger';
+    }
+    $contact = implode(', ',array_slice($contacts,0,5));
+    $detailParts=[];
+    if (in_array('Facebook Messenger',$contacts,true)) $detailParts[]='Facebook Messenger: '.field($data,'messenger_detail',160,true);
+    if (in_array('Other',$contacts,true)) $detailParts[]='Other: '.field($data,'contact_other',160,true);
+    $contactOther=$detailParts ? implode('; ',$detailParts) : null;
+    $email = field($data,'email',254,in_array('Email',$contacts,true));
     if ($email !== null && !filter_var($email,FILTER_VALIDATE_EMAIL)) fail('Enter a valid email address.');
     $site = field($data,'site_area',160,true);
     $type = choice($data,'project_type',TYPES);
@@ -239,7 +320,7 @@ function schedule_message(array $request, string $event, ?string $date = null): 
         expires_at=IF(status IN ('queued','cancelled'),VALUES(expires_at),expires_at),
         body=IF(status IN ('queued','cancelled'),VALUES(body),body),
         status=IF(status='cancelled','queued',status)",
-        [$request['id'],$event,$occurrence,$due->format('Y-m-d H:i:s'),$expires,$request['contact_method']==='Viber'?'viber':'sms',$request['mobile'],$body]);
+        [$request['id'],$event,$occurrence,$due->format('Y-m-d H:i:s'),$expires,str_contains($request['contact_method'],'Viber')?'viber':'sms',$request['mobile'],$body]);
 }
 // Never replace a queued notification while a worker is already delivering it.
 function retire_appointment_messages(int $id): void {

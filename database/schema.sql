@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS requests (
  active_slot INT UNSIGNED GENERATED ALWAYS AS (CASE WHEN status = 'booked' THEN slot_id END) STORED UNIQUE,
  client_name VARCHAR(160) NOT NULL, client_kind ENUM('individual','company') NOT NULL,
  contact_person VARCHAR(160), mobile VARCHAR(30) NOT NULL, email VARCHAR(254),
- contact_method VARCHAR(40) NOT NULL, contact_other VARCHAR(160), site_area VARCHAR(160) NOT NULL,
+ contact_method VARCHAR(100) NOT NULL, contact_other VARCHAR(360), site_area VARCHAR(160) NOT NULL,
  project_name VARCHAR(200) NOT NULL, project_type VARCHAR(80) NOT NULL, project_other VARCHAR(160),
  nature VARCHAR(80) NOT NULL, nature_other VARCHAR(160), notes TEXT,
  INDEX request_inbox (status, received_at), INDEX received (received_at),

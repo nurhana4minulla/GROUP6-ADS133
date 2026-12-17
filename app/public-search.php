@@ -4,24 +4,36 @@ declare(strict_types=1);
 function search_page(?string $query, ?string $kind, array $results): void {
     ?>
     <section class="reading search-page">
-      <h1>Find a project or service.</h1>
-      <form class="site-search" action="index.php" method="get" role="search" aria-label="Search Prime Pool" data-live-search>
-        <input type="hidden" name="page" value="search">
-        <label for="site-query">Search by name, location, or service</label>
-        <div class="search-controls">
-          <input type="search" class="form-control" id="site-query" name="q" maxlength="100" value="<?= e($query) ?>" placeholder="e.g. infinity pool">
-          <button class="btn btn-primary" type="submit">Search</button>
+      <div class="search-hero">
+        <div class="search-main">
+          <h1>Find a project<br>or service.</h1>
+          <form class="site-search" action="index.php" method="get" role="search" aria-label="Search Prime Pool" data-live-search>
+            <input type="hidden" name="page" value="search">
+            <label for="site-query">Search by name, location, or service</label>
+            <div class="search-controls">
+              <input type="search" class="form-control" id="site-query" name="q" maxlength="100" value="<?= e($query) ?>" placeholder="e.g. infinity pool">
+              <button class="btn btn-primary" type="submit">Search</button>
+            </div>
+            <fieldset class="search-types">
+              <legend class="visually-hidden">Result type</legend>
+              <?php foreach([''=>'All','portfolio'=>'Projects','service'=>'Services','company'=>'Company','team'=>'Team'] as $type=>$label): ?>
+              <label>
+                <input class="visually-hidden" type="radio" name="type" value="<?= e($type) ?>"<?= ($kind??'')===$type?' checked':'' ?>>
+                <span><?= e($label) ?></span>
+              </label>
+              <?php endforeach; ?>
+            </fieldset>
+          </form>
         </div>
-        <fieldset class="search-types">
-          <legend class="visually-hidden">Result type</legend>
-          <?php foreach([''=>'All','portfolio'=>'Projects','service'=>'Services','company'=>'Company','team'=>'Team'] as $type=>$label): ?>
-          <label>
-            <input class="visually-hidden" type="radio" name="type" value="<?= e($type) ?>"<?= ($kind??'')===$type?' checked':'' ?>>
-            <span><?= e($label) ?></span>
-          </label>
+        <?php if ($query===null && $kind===null): ?>
+        <nav class="search-starters" aria-label="Search suggestions">
+          <p>Try a search</p>
+          <?php foreach(['Infinity pool','Zamboanga City','Pool maintenance'] as $term): ?>
+          <a href="index.php?page=search&amp;q=<?= e(rawurlencode($term)) ?>"><?= e($term) ?></a>
           <?php endforeach; ?>
-        </fieldset>
-      </form>
+        </nav>
+        <?php endif; ?>
+      </div>
       <div id="site-search-results"><?php search_results($query,$kind,$results); ?></div>
       <p class="visually-hidden" role="status" data-search-announcement></p>
     </section>
@@ -30,12 +42,6 @@ function search_page(?string $query, ?string $kind, array $results): void {
 
 function search_results(?string $query, ?string $kind, array $results): void {
     if ($query===null && $kind===null): ?>
-      <nav class="search-starters" aria-label="Search suggestions">
-        <p>Try a search</p>
-        <?php foreach(['Infinity pool','Zamboanga City','Pool maintenance'] as $term): ?>
-        <a href="index.php?page=search&amp;q=<?= e(rawurlencode($term)) ?>"><?= e($term) ?></a>
-        <?php endforeach; ?>
-      </nav>
     <?php elseif (!$results): ?>
       <p class="search-status" data-result-summary>No results<?= $query!==null?' for “'.e($query).'”':'' ?>.</p>
       <p>Try a project name, a nearby city, or a service. Choose All to search across every type.</p>

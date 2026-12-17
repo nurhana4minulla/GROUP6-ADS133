@@ -39,18 +39,30 @@ public_header($page);
 <?php if ($error): ?>
 <section class="reading"><h1>Page unavailable</h1><?php notice($error); ?></section>
 <?php elseif ($page==='home'): ?>
-<section class="intro">
-  <h1><?= e($company['hero']['title']??'Prime Pool Peninsula') ?></h1>
-  <div class="intro-details">
-    <a class="text-arrow" href="index.php?page=about">About the company <span aria-hidden="true">↗</span></a>
-    <?php if(!empty($company['hero']['description'])): ?><p><?= e($company['hero']['description']) ?></p><?php endif; ?>
-  </div>
-</section>
 <?php
 $bySlug=array_column($projects,null,'slug');
-$feature=array_values(array_filter([$bySlug['lapaz']??null,$bySlug['copacabana']??null,$bySlug['marj-infinity']??null,$bySlug['filinvest']??null]));
-if (count($feature)<4) $feature=array_slice($projects,0,4);
+$heroWork=$bySlug['lapaz']??($projects[0]??null);
+$feature=array_values(array_filter([$bySlug['copacabana']??null,$bySlug['marj-infinity']??null,$bySlug['filinvest']??null]));
+if (count($feature)<3) $feature=array_slice($projects,0,3);
 ?>
+<section class="intro">
+  <div class="intro-copy">
+    <p class="page-context">Zamboanga City · Mindanao</p>
+    <h1><?= e($company['hero']['title']??'Prime Pool Peninsula') ?></h1>
+    <?php if(!empty($company['hero']['description'])): ?><p class="intro-description"><?= e($company['hero']['description']) ?></p><?php endif; ?>
+    <a class="text-arrow intro-action" href="index.php?page=about">About the company <span aria-hidden="true">↗</span></a>
+  </div>
+  <?php if($heroWork): ?>
+  <div class="intro-media">
+    <?php $heroImage=$heroWork['images'][0]??null; ?>
+    <?php if($heroImage): ?><img src="<?= e(image_url($heroImage)) ?>" alt="<?= e($heroImage['alt']) ?>" fetchpriority="high"><?php endif; ?>
+    <a class="hero-project-link" href="index.php?page=project&amp;id=<?= (int)$heroWork['id'] ?>">
+      <span><strong><?= e($heroWork['title']) ?></strong><small><?= e($heroWork['location']) ?></small></span>
+      <span class="work-arrow" aria-hidden="true">↗</span>
+    </a>
+  </div>
+  <?php endif; ?>
+</section>
 <?php if ($feature): ?>
 <section class="portfolio-section" aria-label="Selected projects">
   <div class="section-line"><h2>Selected projects</h2><a href="index.php?page=projects">Project archive <span aria-hidden="true">↗</span></a></div>
@@ -62,10 +74,16 @@ if (count($feature)<4) $feature=array_slice($projects,0,4);
   <a class="text-arrow" href="booking.php">Book an appointment <span aria-hidden="true">↗</span></a>
 </section>
 <?php elseif ($page==='about'): ?>
-<section class="reading editorial-page">
-  <p class="page-context">Zamboanga City · Established 2021</p>
-  <h1><?= e($company['about']['title']??'About') ?></h1>
-  <p class="lede"><?= e($company['about']['description']??'') ?></p>
+<section class="reading editorial-page about-page">
+  <div class="about-hero">
+    <div class="about-hero-title">
+      <p class="page-context">Zamboanga City · Established 2021</p>
+      <h1><?= e($company['about']['title']??'Prime Pool Peninsula') ?></h1>
+    </div>
+    <div class="about-hero-description">
+      <p class="lede"><?= e($company['about']['description']??'') ?></p>
+    </div>
+  </div>
   <?php foreach($company as $entry): if (!in_array($entry['slug'],['hero','about','contact','email','phone'],true)): ?>
     <article class="line-item company-row" id="entry-<?= (int)$entry['id'] ?>"><h2><?= e($entry['title']) ?></h2><p><?= nl2br(e($entry['description'])) ?></p></article>
   <?php endif; endforeach; ?>
@@ -91,7 +109,7 @@ if (count($feature)<4) $feature=array_slice($projects,0,4);
   <?php else: ?><p>No portfolios have been published yet.</p><?php endif; ?>
 </section>
 <?php elseif ($page==='services'): ?>
-<section class="reading editorial-page"><h1>Services</h1>
+<section class="reading editorial-page services-page"><h1>Services</h1>
 <?php foreach ($services as $i=>$service): ?>
   <article class="line-item service-row" id="entry-<?= (int)$service['id'] ?>">
     <span class="service-index" aria-hidden="true"><?= sprintf('%02d',$i+1) ?></span>
@@ -155,15 +173,29 @@ $filtered=$category ? array_values(array_filter($projects,static fn($work)=>$wor
 <?php elseif ($page==='search'): ?>
 <?php search_page($query,$searchType,$results); ?>
 <?php elseif ($page==='contact'): ?>
-<section class="reading editorial-page">
-  <p class="page-context">Zamboanga City</p>
-  <h1><?= e($company['contact']['title']??'Contact') ?></h1>
-  <p class="lede"><?= e($company['contact']['description']??'') ?></p>
-  <dl class="contact-list">
-    <?php if ($email=$company['email']['description']??null): ?><div><dt>Email</dt><dd><a href="mailto:<?= e($email) ?>"><?= e($email) ?></a></dd></div><?php endif; ?>
-    <?php if ($phone=$company['phone']['description']??null): ?><div><dt>Phone</dt><dd><?php phone_links($phone); ?></dd></div><?php endif; ?>
-  </dl>
-  <a class="text-arrow" href="booking.php">Book an appointment <span aria-hidden="true">↗</span></a>
+<section class="reading editorial-page contact-page">
+  <div class="contact-hero">
+    <div class="contact-address">
+      <p class="page-context">Zamboanga City</p>
+      <h1><?= e($company['contact']['title']??'Get in touch') ?></h1>
+      <p class="lede"><?= e($company['contact']['description']??'') ?></p>
+      <a class="text-arrow contact-action" href="booking.php">Book an appointment <span aria-hidden="true">↗</span></a>
+    </div>
+    <dl class="contact-list">
+      <?php if ($email=$company['email']['description']??null): ?>
+      <div>
+        <dt>Email</dt>
+        <dd><a href="mailto:<?= e($email) ?>"><?= e($email) ?></a></dd>
+      </div>
+      <?php endif; ?>
+      <?php if ($phone=$company['phone']['description']??null): ?>
+      <div>
+        <dt>Phone</dt>
+        <dd><?php phone_links($phone); ?></dd>
+      </div>
+      <?php endif; ?>
+    </dl>
+  </div>
 </section>
 <?php endif; ?>
 </main>
