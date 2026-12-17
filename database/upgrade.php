@@ -59,9 +59,30 @@ tx(function () {
                 VALUES ('team',?,?,'',?,1,?)",[$slug,$title,$url,$order]);
         }
     }
+    if (run("INSERT IGNORE INTO setup_state(name) VALUES ('team-portfolios-jovel-jandugan')")->rowCount()) {
+        run("INSERT IGNORE INTO content(kind,slug,title,description,external_url,published,sort_order)
+            VALUES ('team',?,?,'',?,1,?)",['jovel-joy-jandugan','Jovel Joy Jandugan','https://portfolio-one-omega-t8qya186t7.vercel.app/',4]);
+    }
 });
 run("INSERT IGNORE INTO message_templates(event,body) VALUES
     ('cancelled','Prime Pool Peninsula has cancelled {form} for {appointment}. Reason: {reason}. Rebook here: {rebook_link}')");
 run("UPDATE message_templates
     SET body='Prime Pool Peninsula has cancelled {form} for {appointment}. Reason: {reason}. Rebook here: {rebook_link}'
     WHERE event='cancelled' AND body='Prime Pool Peninsula has cancelled {form} for {appointment}. Please contact us to book again.'");
+// Rewrite stored legacy PSA-/CRF- codes in messages and activity logs to PMO-CRF-YYYY-MM-DD-NNNN.
+tx(function () {
+    $allRequests = rows('SELECT id, received_at FROM requests');
+    foreach ($allRequests as $req) {
+        $newCode = form_no($req);
+        $oldPsa = sprintf('PSA-%s-%04d', substr($req['received_at'], 0, 4), $req['id']);
+        $oldCrf = sprintf('CRF-%s-%04d', substr($req['received_at'], 0, 4), $req['id']);
+        run("UPDATE messages SET body=REPLACE(body,?,?) WHERE request_id=? AND body LIKE ?",
+            [$oldPsa, $newCode, $req['id'], '%'.$oldPsa.'%']);
+        run("UPDATE messages SET body=REPLACE(body,?,?) WHERE request_id=? AND body LIKE ? AND body NOT LIKE ?",
+            [$oldCrf, $newCode, $req['id'], '%'.$oldCrf.'%', '%PMO-CRF-%']);
+        run("UPDATE activity SET target=REPLACE(target,?,?) WHERE target LIKE ?",
+            [$oldPsa, $newCode, $oldPsa.'%']);
+        run("UPDATE activity SET target=REPLACE(target,?,?) WHERE target LIKE ? AND target NOT LIKE 'PMO-CRF-%'",
+            [$oldCrf, $newCode, $oldCrf.'%']);
+    }
+});

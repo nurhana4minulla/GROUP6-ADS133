@@ -157,7 +157,8 @@ verify(str_contains($aboutHtml,'id="team-portfolios"')
     && str_contains($aboutHtml,'Luis Miguel Alfaro') && str_contains($aboutHtml,'https://ads-portfolio-zocw.netlify.app/')
     && str_contains($aboutHtml,'Khem M. Paliqueron') && str_contains($aboutHtml,'https://paliqueronportfolio.vercel.app/')
     && str_contains($aboutHtml,'Nurhana Aminulla') && str_contains($aboutHtml,'https://portfolio-ads-gamma.vercel.app/')
-    && str_contains($aboutHtml,'Ali Hassan Sali') && str_contains($aboutHtml,'https://ila-portfolio-nine.vercel.app/'),'Seeded portfolios missing on About Us');
+    && str_contains($aboutHtml,'Ali Hassan Sali') && str_contains($aboutHtml,'https://ila-portfolio-nine.vercel.app/')
+    && str_contains($aboutHtml,'Jovel Joy Jandugan') && str_contains($aboutHtml,'https://portfolio-one-omega-t8qya186t7.vercel.app/'),'Seeded portfolios missing on About Us');
 verify(str_contains($aboutHtml,$teamTitle)
     && str_contains($aboutHtml,'href="'.$teamLink.'"'),'Published portfolio link was missing on About Us');
 verify(str_contains(request('index.php?page=search&type=team&q='.rawurlencode($teamTitle))['html'],
