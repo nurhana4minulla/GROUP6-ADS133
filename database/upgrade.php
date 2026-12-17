@@ -69,6 +69,10 @@ tx(function () {
         run("INSERT IGNORE INTO content(kind,slug,title,description,external_url,published,sort_order)
             VALUES ('team',?,?,'',?,1,?)",['jovel-joy-jandugan','Jovel Joy Jandugan','https://portfolio-one-omega-t8qya186t7.vercel.app/',4]);
     }
+    if (run("INSERT IGNORE INTO setup_state(name) VALUES ('team-portfolios-thiesha-bagnaan')")->rowCount()) {
+        run("INSERT IGNORE INTO content(kind,slug,title,description,external_url,published,sort_order)
+            VALUES ('team',?,?,'',?,1,?)",['thiesha-gwyneth-bagnaan','Thiesha Gwyneth Bagnaan','https://onlineportfolio-ivory.vercel.app/',5]);
+    }
 });
 run("INSERT IGNORE INTO message_templates(event,body) VALUES
     ('cancelled','Prime Pool Peninsula has cancelled {form} for {appointment}. Reason: {reason}. Rebook here: {rebook_link}')");

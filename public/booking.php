@@ -30,10 +30,6 @@ try {
     }
 } catch(Throwable $e) { $error=safe_error($e); http_response_code(status_code($e)); }
 try {
-    if ($confirmation) {
-        // The session stores the request ID after a successful submission.
-        $current=one('SELECT r.status,s.starts_at FROM requests r JOIN slots s ON s.id=r.slot_id WHERE r.id=?',[$confirmation['id']]);
-    }
     $slots=availability();
     $company=array_column(content_list('company'),null,'slug');
 }
@@ -65,12 +61,8 @@ public_header('booking');
         <button hidden type="button" class="btn btn-outline-primary" data-copy="<?= e($confirmation['form_number']) ?>">Copy reference</button>
         <button type="button" class="btn btn-outline-primary" data-print>Print / Save receipt</button>
       </div>
-      <?php if (!empty($current)): ?>
-        <p>Current status <?php badge($current['status']); ?></p>
-      <?php endif; ?>
       <p class="small">This receipt is available in this browser for 30 minutes or until your next booking.</p>
       <div class="admin-actions no-print">
-        <a href="booking.php?receipt=1">Refresh status</a>
         <a href="index.php">Return to the company website ↗</a>
       </div>
     </section>

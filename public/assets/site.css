@@ -699,6 +699,8 @@ img{display:block;max-width:100%}
 .staff-workspace .admin-main {
   grid-column:2;
   grid-row:2;
+  align-self:start;
+  margin:0;
   max-width:none;
   padding:34px clamp(20px,3vw,42px) 72px;
 }
