@@ -58,7 +58,7 @@ try {
                 if (in_array($event,['confirmation','cancelled'],true) && !str_contains($body,'{form}')) fail('Include {form} in this template.');
                 if ($event==='cancelled' && (!str_contains($body,'{reason}') || !str_contains($body,'{rebook_link}')))
                     fail('Include {reason} and {rebook_link} in the cancellation template.');
-                if (mb_strlen(strtr($body,['{form}'=>str_repeat('X',19),'{appointment}'=>str_repeat('X',32),'{visit}'=>str_repeat('X',32),'{reason}'=>str_repeat('X',255),'{rebook_link}'=>str_repeat('X',120)]))>1000)
+                if (mb_strlen(strtr($body,['{form}'=>str_repeat('X',25),'{appointment}'=>str_repeat('X',32),'{visit}'=>str_repeat('X',32),'{reason}'=>str_repeat('X',255),'{rebook_link}'=>str_repeat('X',120)]))>1000)
                     fail('The template is too long once its placeholders are filled.');
                 tx(function () use ($event,$body,$user) {
                     run('UPDATE message_templates SET body=? WHERE event=?',[$body,$event]);

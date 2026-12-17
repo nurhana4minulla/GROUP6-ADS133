@@ -72,8 +72,8 @@ verify_database(!one("SELECT 1 FROM meetings m JOIN requests r ON r.id=m.request
     'Meeting records require booked appointments.');
 verify_database(!one("SELECT 1 FROM projects p JOIN meetings m ON m.request_id=p.request_id WHERE m.outcome<>'proceed' LIMIT 1"),
     'Projects require a proceeding meeting.');
-verify_database(!one("SELECT 1 FROM site_visits v JOIN meetings m ON m.request_id=v.request_id JOIN requests r ON r.id=v.request_id
-    JOIN slots s ON s.id=r.slot_id WHERE m.outcome<>'proceed' OR v.starts_at<=s.starts_at LIMIT 1"),
-    'Site visits require a proceeding meeting and a date after the appointment.');
+verify_database(!one("SELECT 1 FROM site_visits v JOIN meetings m ON m.request_id=v.request_id
+    WHERE m.outcome<>'proceed' OR v.starts_at<=m.recorded_at LIMIT 1"),
+    'Site visits require a proceeding meeting and a date after the recorded meeting.');
 
 echo "Passed: 17 InnoDB tables, ".count($foreignKeys)." foreign keys, four field checks, slot uniqueness, and workflow integrity.\n";

@@ -49,15 +49,17 @@ api('booking','POST',$data,422);
 $data+=['contact_person'=>'Test Contact','email'=>'fake@example.test'];
 $first=api('booking','POST',$data,201)['data'];
 verify($first['status']==='booked','Booking was not immediately marked booked');
-verify((bool)preg_match('/^PSA-\d{4}-\d{4,}$/',$first['form_number']),'PSA reference code was not assigned');
+verify((bool)preg_match('/^PMO-CRF-\d{4}-\d{2}-\d{2}-\d{4,}$/',$first['form_number']),'PMO-CRF reference code was not assigned');
 verify(!in_array($slot,array_map('intval',array_column(api('availability')['data'],'id')),true),'Booked slot remained visible');
 api('booking','POST',$data,409);
 $firstMsgs=api('messages&request_id='.$first['id'],profile:'staff')['data'];
 $firstEvents=array_column($firstMsgs,'event');
 verify(in_array('confirmation',$firstEvents,true) && in_array('appointment_reminder',$firstEvents,true),'Instant booking did not queue confirmation and reminder');
 $firstRef=$first['form_number'];
-verify(in_array($first['id'],array_column(api('requests&q='.$firstRef,profile:'staff')['data'],'id')),'PSA search failed');
-$legacyCrf=preg_replace('/^PSA-/','CRF-',$firstRef);
+verify(in_array($first['id'],array_column(api('requests&q='.$firstRef,profile:'staff')['data'],'id')),'PMO-CRF search failed');
+$legacyPsa=sprintf('PSA-%s-%04d',substr($first['received_at'],0,4),$first['id']);
+verify(in_array($first['id'],array_column(api('requests&q='.$legacyPsa,profile:'staff')['data'],'id')),'Legacy PSA lookup failed');
+$legacyCrf=sprintf('CRF-%s-%04d',substr($first['received_at'],0,4),$first['id']);
 verify(in_array($first['id'],array_column(api('requests&q='.$legacyCrf,profile:'staff')['data'],'id')),'Legacy CRF lookup failed');
 
 // Emergency cancellation (release slot) -> generates one-time rebook_token, moves to History, and sends reason + link.
@@ -151,8 +153,11 @@ verify(!str_contains(request($about)['html'],$teamTitle),'Unpublished team membe
 api('team&id='.$teamId,'PATCH',['published'=>'1'],200,'staff');
 verify(api('team&id='.$teamId)['data']['external_url']===$teamLink,'Public team API failed for published member');
 $aboutHtml=request($about)['html'];
-verify(str_contains($aboutHtml,'id="team-portfolios"') && str_contains($aboutHtml,'Luis Miguel Alfaro')
-    && str_contains($aboutHtml,'https://ads-portfolio-zocw.netlify.app/'),'Seeded portfolio missing on About Us');
+verify(str_contains($aboutHtml,'id="team-portfolios"')
+    && str_contains($aboutHtml,'Luis Miguel Alfaro') && str_contains($aboutHtml,'https://ads-portfolio-zocw.netlify.app/')
+    && str_contains($aboutHtml,'Khem M. Paliqueron') && str_contains($aboutHtml,'https://paliqueronportfolio.vercel.app/')
+    && str_contains($aboutHtml,'Nurhana Aminulla') && str_contains($aboutHtml,'https://portfolio-ads-gamma.vercel.app/')
+    && str_contains($aboutHtml,'Ali Hassan Sali') && str_contains($aboutHtml,'https://ila-portfolio-nine.vercel.app/'),'Seeded portfolios missing on About Us');
 verify(str_contains($aboutHtml,$teamTitle)
     && str_contains($aboutHtml,'href="'.$teamLink.'"'),'Published portfolio link was missing on About Us');
 verify(str_contains(request('index.php?page=search&type=team&q='.rawurlencode($teamTitle))['html'],
@@ -220,4 +225,4 @@ api('requests',expect:401,profile:'limited');
 api('session','POST',['email'=>$staffEmail,'password'=>$newPassword],401,'limited');
 request('admin.php?tab=accounts','POST',['action'=>'access','id'=>$limitedId,'enabled'=>'1'],303,'staff',true);
 api('session','POST',['email'=>$staffEmail,'password'=>$newPassword],200,'limited');
-echo "Instant booking, PSA codes, emergency cancel/block, one-time rebooking token, meetings, project tracking, single/batch print, CMS CRUD, protected uploads, staff roles and password reset passed.\n";
+echo "Instant booking, PMO-CRF codes, emergency cancel/block, one-time rebooking token, meetings, project tracking, single/batch print, CMS CRUD, protected uploads, staff roles and password reset passed.\n";

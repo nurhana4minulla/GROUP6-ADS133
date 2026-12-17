@@ -72,7 +72,13 @@ function reference_search(?string $query): ?string {
     // Receipts issued under the earlier CRF prefix must still be searchable.
     return $query===null ? null : preg_replace('/^CRF-(?=\d{4}-\d+)/i','PSA-',$query);
 }
-function form_no(array $request): string { return sprintf('PSA-%s-%04d',substr($request['received_at'],0,4),$request['id']); }
+function form_no(array $request): string { return sprintf('PMO-CRF-%s-%04d',substr($request['received_at'],0,10),$request['id']); }
+function reference_sql(string $alias='r'): string {
+    return "CONCAT('PMO-CRF-',DATE_FORMAT({$alias}.received_at,'%Y-%m-%d'),'-',LPAD({$alias}.id,GREATEST(4,LENGTH({$alias}.id)),'0'))";
+}
+function legacy_reference_sql(string $alias='r'): string {
+    return "CONCAT('PSA-',YEAR({$alias}.received_at),'-',LPAD({$alias}.id,GREATEST(4,LENGTH({$alias}.id)),'0'))";
+}
 function rebook_url(string $token): string {
     $base = trim((string)(config()['base_url'] ?? ''));
     if ($base !== '') return rtrim($base, '/').'/booking.php?rebook='.rawurlencode($token);

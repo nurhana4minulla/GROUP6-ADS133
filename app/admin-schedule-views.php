@@ -29,8 +29,8 @@ function slots_screen(): void {
     }
     if ($search!==null) {
         $query.=" AND (s.starts_at LIKE ? OR DATE_FORMAT(s.starts_at,'%l:%i %p') LIKE ?
-            OR r.client_name LIKE ? OR CONCAT('PSA-',YEAR(r.received_at),'-',LPAD(r.id,GREATEST(4,LENGTH(r.id)),'0')) LIKE ?)";
-        array_push($params,...array_fill(0,4,'%'.reference_search($search).'%'));
+            OR r.client_name LIKE ? OR ".reference_sql('r').' LIKE ? OR '.legacy_reference_sql('r').' LIKE ?)';
+        array_push($params,...array_fill(0,5,'%'.reference_search($search).'%'));
     }
     $counts=array_column(rows("SELECT DATE(s.starts_at) AS day,COUNT(*) AS total $query GROUP BY DATE(s.starts_at)",$params),'total','day');
     if ($day) {

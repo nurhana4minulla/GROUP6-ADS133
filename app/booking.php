@@ -149,8 +149,8 @@ function request_list(array $filter,bool $extra=false): array {
     $params = [];
     if (($filter['unmet']??false)===true) $sql.=' AND m.request_id IS NULL';
     if ($q = reference_search(field($filter,'q',100))) {
-        $sql .= " AND (CONCAT('PSA-',YEAR(r.received_at),'-',LPAD(r.id,GREATEST(4,LENGTH(r.id)),'0')) LIKE ? OR r.client_name LIKE ?)";
-        $params[] = '%'.$q.'%'; $params[] = '%'.$q.'%';
+        $sql .= ' AND ('.reference_sql('r').' LIKE ? OR '.legacy_reference_sql('r').' LIKE ? OR r.client_name LIKE ?)';
+        array_push($params,'%'.$q.'%','%'.$q.'%','%'.$q.'%');
     }
     if ($date = date_input($filter,'date',false,false)) { $sql .= ' AND r.received_at>=? AND r.received_at<DATE_ADD(?,INTERVAL 1 DAY)'; array_push($params,$date,$date); }
     if ($period = choice($filter,'period',['upcoming','past','today'],false)) {
@@ -174,8 +174,8 @@ function history_list(array $filter,bool $extra=false): array {
         WHERE (r.status='cancelled' OR m.outcome='inquiry' OR p.request_id IS NOT NULL)";
     $params = [];
     if ($q = reference_search(field($filter,'q',100))) {
-        $sql .= " AND (CONCAT('PSA-',YEAR(r.received_at),'-',LPAD(r.id,GREATEST(4,LENGTH(r.id)),'0')) LIKE ? OR r.client_name LIKE ?)";
-        $params[] = '%'.$q.'%'; $params[] = '%'.$q.'%';
+        $sql .= ' AND ('.reference_sql('r').' LIKE ? OR '.legacy_reference_sql('r').' LIKE ? OR r.client_name LIKE ?)';
+        array_push($params,'%'.$q.'%','%'.$q.'%','%'.$q.'%');
     }
     if ($date = date_input($filter,'date',false,false)) { $sql .= ' AND r.received_at>=? AND r.received_at<DATE_ADD(?,INTERVAL 1 DAY)'; array_push($params,$date,$date); }
     if ($outcome = choice($filter,'outcome',['cancelled','inquiry','project'],false)) {

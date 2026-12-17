@@ -7,9 +7,17 @@ function expect(bool $ok, string $message): void {
 $home = @file_get_contents("$base/index.php");
 expect(is_string($home) && str_contains($home, 'Prime Pool Peninsula'), 'public home loads');
 $about = @file_get_contents("$base/index.php?page=about");
-expect(is_string($about) && str_contains($about, 'id="team-portfolios"') && str_contains($about, 'Luis Miguel Alfaro') && str_contains($about, 'https://ads-portfolio-zocw.netlify.app/'), 'about page renders seeded team portfolio');
+expect(
+    is_string($about)
+    && str_contains($about, 'id="team-portfolios"')
+    && str_contains($about, 'Luis Miguel Alfaro') && str_contains($about, 'https://ads-portfolio-zocw.netlify.app/')
+    && str_contains($about, 'Khem M. Paliqueron') && str_contains($about, 'https://paliqueronportfolio.vercel.app/')
+    && str_contains($about, 'Nurhana Aminulla') && str_contains($about, 'https://portfolio-ads-gamma.vercel.app/')
+    && str_contains($about, 'Ali Hassan Sali') && str_contains($about, 'https://ila-portfolio-nine.vercel.app/'),
+    'about page renders seeded team portfolios'
+);
 $team = json_decode((string) @file_get_contents("$base/api.php?resource=team"), true);
-expect(count($team['data'] ?? []) >= 1 && ($team['data'][0]['external_url'] ?? '') === 'https://ads-portfolio-zocw.netlify.app/', 'published team API returns seeded portfolio');
+expect(count($team['data'] ?? []) >= 4 && ($team['data'][0]['external_url'] ?? '') === 'https://ads-portfolio-zocw.netlify.app/', 'published team API returns seeded portfolios');
 $portfolio = json_decode((string) @file_get_contents("$base/api.php?resource=portfolio"), true);
 expect(count($portfolio['data'] ?? []) >= 10, 'published portfolio API uses seeded data');
 $admin = @file_get_contents("$base/api.php?resource=requests");

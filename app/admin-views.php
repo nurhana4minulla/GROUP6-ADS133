@@ -332,7 +332,7 @@ function projects_screen(): void {
     $date=date_input($_GET,'date',false,false);
     if($date) { $sql.=' AND p.started_on=?'; $params[]=$date; }
     if($status) { $sql.=' AND p.status=?'; $params[]=$status; }
-    if($q) { $q=reference_search($q); $sql.=" AND (r.project_name LIKE ? OR r.client_name LIKE ? OR CONCAT('PSA-',YEAR(r.received_at),'-',LPAD(r.id,GREATEST(4,LENGTH(r.id)),'0')) LIKE ?)"; $params=[...$params,...array_fill(0,3,'%'.$q.'%')]; }
+    if($q) { $q=reference_search($q); $sql.=' AND (r.project_name LIKE ? OR r.client_name LIKE ? OR '.reference_sql('r').' LIKE ? OR '.legacy_reference_sql('r').' LIKE ?)'; $params=[...$params,...array_fill(0,4,'%'.$q.'%')]; }
     $list=rows($sql.' ORDER BY p.started_on DESC,p.request_id DESC LIMIT 51 OFFSET '.page_offset(),$params);
     admin_title('Operations / Tracking','Pool projects');
     ?>

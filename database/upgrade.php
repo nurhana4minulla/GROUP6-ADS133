@@ -42,11 +42,22 @@ if ($missing('content','external_url')) {
         MODIFY kind ENUM('company','service','portfolio','team') NOT NULL,
         ADD external_url VARCHAR(2048) NULL");
 }
-// Seed the supplied portfolio once so setup never restores an entry staff removed.
+// Seed supplied portfolios once so setup never restores an entry staff removed.
 tx(function () {
     if (run("INSERT IGNORE INTO setup_state(name) VALUES ('team-portfolios-initial')")->rowCount()) {
-        run("INSERT IGNORE INTO content(kind,slug,title,description,external_url,published)
-            VALUES ('team',?,?,?,?,1)",['luis-miguel-alfaro','Luis Miguel Alfaro','','https://ads-portfolio-zocw.netlify.app/']);
+        run("INSERT IGNORE INTO content(kind,slug,title,description,external_url,published,sort_order)
+            VALUES ('team',?,?,?,?,1,0)",['luis-miguel-alfaro','Luis Miguel Alfaro','','https://ads-portfolio-zocw.netlify.app/']);
+    }
+    if (run("INSERT IGNORE INTO setup_state(name) VALUES ('team-portfolios-group6-members')")->rowCount()) {
+        $members = [
+            ['khem-m-paliqueron','Khem M. Paliqueron','https://paliqueronportfolio.vercel.app/',1],
+            ['nurhana-aminulla','Nurhana Aminulla','https://portfolio-ads-gamma.vercel.app/',2],
+            ['ali-hassan-sali','Ali Hassan Sali','https://ila-portfolio-nine.vercel.app/',3],
+        ];
+        foreach ($members as [$slug,$title,$url,$order]) {
+            run("INSERT IGNORE INTO content(kind,slug,title,description,external_url,published,sort_order)
+                VALUES ('team',?,?,'',?,1,?)",[$slug,$title,$url,$order]);
+        }
     }
 });
 run("INSERT IGNORE INTO message_templates(event,body) VALUES
