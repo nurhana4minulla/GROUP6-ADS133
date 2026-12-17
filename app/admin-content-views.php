@@ -85,7 +85,8 @@ function cms_screen(): void {
 }
 function messages_screen(): void {
     $placeholders=implode(',',array_fill(0,count(EVENTS),'?'));
-    $templates=rows("SELECT * FROM message_templates WHERE event IN ($placeholders) ORDER BY event",EVENTS);
+    $templates=rows("SELECT * FROM message_templates WHERE event IN ($placeholders)
+        ORDER BY FIELD(event,'confirmation','appointment_reminder','site_reminder','ongoing','completed','cancelled')",EVENTS);
     $status=choice($_GET,'status',['queued','sending','failed','sent','simulated','cancelled'],false);
     $last=one("SELECT updated_at FROM setup_state WHERE name='message-worker'")['updated_at']??null;
     $date=date_input($_GET,'date',false,false);
@@ -97,33 +98,116 @@ function messages_screen(): void {
         array_push($params,$date,$date);
     }
     $messages=rows($sql.' ORDER BY m.id DESC LIMIT 51 OFFSET '.page_offset(),$params);
+    $more=count($messages)>50;
+    $messages=array_slice($messages,0,50);
+    $eventTitles=[
+        'confirmation'=>'Confirmation',
+        'cancelled'=>'Cancellation',
+        'appointment_reminder'=>'Appointment reminder',
+        'site_reminder'=>'Site reminder',
+        'ongoing'=>'Ongoing project',
+        'completed'=>'Completed project',
+    ];
+    $eventTriggers=[
+        'confirmation'=>'Request confirmed',
+        'cancelled'=>'Appointment cancelled',
+        'appointment_reminder'=>'Day before appointment',
+        'site_reminder'=>'Before site visit',
+        'ongoing'=>'Project started',
+        'completed'=>'Project completed',
+    ];
     admin_title('Communication / SMS and Viber','Messages');
     ?>
-    <form class="filterbar mb-3" method="get"><input type="hidden" name="tab" value="messages">
-    <?php input('Due date','date',$date,'date'); select_field('Message status','status',['queued','sending','failed','sent','simulated','cancelled'],$status); button('Refresh'); ?>
-    <a class="btn btn-outline-secondary" href="?tab=messages">Clear</a></form>
-    <p>Last worker run · <?= $last?e(human_date($last)).' PHT':'No run recorded' ?></p>
-    <p>Delivery mode <strong><?= config()['message_mode']==='live'?'Live gateway':'Demo log' ?></strong></p>
-    <div class="split">
-      <section class="panel table-responsive"><h2>Send log</h2>
-      <table class="table"><thead><tr><th scope="col">Form</th><th scope="col">Message</th><th scope="col">Due</th><th scope="col">State</th></tr></thead><tbody>
-      <?php foreach(array_slice($messages,0,50) as $m): ?>
-        <tr><td><a href="admin.php?tab=request&amp;id=<?= (int)$m['form_id'] ?>"><?= e(form_no(['id'=>$m['form_id'],'received_at'=>$m['received_at']])) ?></a></td>
-        <td><strong><?= e(ucfirst(str_replace('_',' ',$m['event']))) ?> · <?= e(strtoupper($m['channel'])) ?></strong><br><?= e($m['body']) ?></td>
-        <td><?= e(human_date($m['due_at'])) ?></td><td><?php badge($m['status']); ?>
-        <?php if($m['processed_at']): ?><br><small><?= e(human_date($m['processed_at'])) ?></small><?php endif; ?>
-        <?php if($m['error']): ?><br><small><?= e($m['error']) ?></small><?php endif; ?></td></tr>
-      <?php endforeach; ?>
-      </tbody></table><?php if(!$messages): ?><p>No matching messages.</p><?php endif; pagination(count($messages)>50); ?></section>
-      <section class="panel"><h2>Message templates</h2>
-      <p class="small">Available fields <code>{form}</code>, <code>{appointment}</code>, <code>{visit}</code> (site visits), and <code>{reason}</code> / <code>{rebook_link}</code> (cancellations).</p>
-      <?php foreach($templates as $t): ?>
-        <?php form_start('template'); ?><input type="hidden" name="event" value="<?= e($t['event']) ?>">
-        <?php textarea(ucfirst(str_replace('_',' ',$t['event'])),'body',$t['body'],800,true); button('Save template','btn-sm btn-outline-primary'); ?>
-        </form><hr>
-      <?php endforeach; ?>
+    <div class="messages-intro">
+      <p>Messages sent to clients as their request moves through each status.</p>
+      <span class="message-mode">Delivery mode · <?= config()['message_mode']==='live'?'Live gateway':'Demo log' ?></span>
+    </div>
+    <div class="messages-layout">
+      <section class="panel message-log" aria-labelledby="message-log-heading">
+        <div class="message-panel-heading">
+          <h2 id="message-log-heading">Send log</h2>
+          <nav class="message-status-tabs" aria-label="Filter messages by status">
+            <?php foreach(['all'=>'All','queued'=>'Queued','sent'=>'Sent','failed'=>'Failed'] as $key=>$label):
+              $query=['tab'=>'messages'];
+              if ($date) $query['date']=$date;
+              if ($key!=='all') $query['status']=$key;
+              ?>
+              <a href="admin.php?<?= e(http_build_query($query)) ?>"<?= ($key==='all'&&!$status)||$status===$key?' aria-current="page"':'' ?>><?= e($label) ?></a>
+            <?php endforeach; ?>
+            <details class="message-more-status">
+              <summary>More</summary>
+              <div><?php foreach(['sending'=>'Sending','simulated'=>'Demo','cancelled'=>'Cancelled'] as $key=>$label):
+                $query=['tab'=>'messages'];
+                if ($date) $query['date']=$date;
+                $query['status']=$key; ?>
+                <a href="admin.php?<?= e(http_build_query($query)) ?>"<?= $status===$key?' aria-current="page"':'' ?>><?= e($label) ?></a>
+              <?php endforeach; ?></div>
+            </details>
+          </nav>
+        </div>
+        <form class="message-date-filter" method="get">
+          <input type="hidden" name="tab" value="messages">
+          <?php if($status): ?><input type="hidden" name="status" value="<?= e($status) ?>"><?php endif; ?>
+          <?php input('Due date','date',$date,'date'); ?>
+          <button class="btn btn-outline-primary" type="submit">Apply date</button>
+          <?php if($date): ?><a href="admin.php?<?= e(http_build_query(array_filter(['tab'=>'messages','status'=>$status]))) ?>">Clear date</a><?php endif; ?>
+        </form>
+        <?php if($messages): ?>
+          <div class="table-responsive"><table class="table">
+            <thead><tr><th scope="col">Form</th><th scope="col">Message</th><th scope="col">Due</th><th scope="col">Status</th></tr></thead>
+            <tbody><?php foreach($messages as $m): ?>
+              <tr><td><a href="admin.php?tab=request&amp;id=<?= (int)$m['form_id'] ?>"><?= e(form_no(['id'=>$m['form_id'],'received_at'=>$m['received_at']])) ?></a></td>
+              <td><strong><?= e($eventTitles[$m['event']]??ucfirst(str_replace('_',' ',$m['event']))) ?> · <?= e(strtoupper($m['channel'])) ?></strong><br><?= e($m['body']) ?></td>
+              <td><?= e(human_date($m['due_at'])) ?></td><td><?php badge($m['status']); ?>
+              <?php if($m['processed_at']): ?><br><small><?= e(human_date($m['processed_at'])) ?></small><?php endif; ?>
+              <?php if($m['error']): ?><br><small><?= e($m['error']) ?></small><?php endif; ?></td></tr>
+            <?php endforeach; ?></tbody>
+          </table></div>
+        <?php else: ?>
+          <div class="message-empty">
+            <span class="message-empty-icon" aria-hidden="true">✉</span>
+            <strong><?= ($status||$date)?'No matching messages':'No messages queued yet' ?></strong>
+            <p><?= ($status||$date)?'Try a different delivery status or due date.':'When you confirm a request or change its status, the matching message appears here before it is sent.' ?></p>
+            <a class="btn btn-outline-primary" href="admin.php?tab=requests">Go to Requests</a>
+          </div>
+        <?php endif; ?>
+        <footer class="message-log-footer">
+          <span><?= $messages?'Showing '.(page_offset()+1).'–'.(page_offset()+count($messages)).($more?'+':'').' messages':'Showing 0 messages' ?></span>
+          <?php pagination($more); ?>
+        </footer>
+      </section>
+      <section class="panel message-templates" aria-labelledby="message-templates-heading">
+        <h2 id="message-templates-heading">Message templates</h2>
+        <p class="message-template-help">Insert field
+          <?php foreach(['{form}','{appointment}','{visit}','{reason}','{rebook_link}'] as $field): ?><code><?= e($field) ?></code><?php endforeach; ?>
+        </p>
+        <?php foreach($templates as $index=>$t): ?>
+          <details class="message-template"<?= $index===0?' open':'' ?>>
+            <summary><span><strong><?= e($eventTitles[$t['event']]??ucfirst(str_replace('_',' ',$t['event']))) ?></strong>
+              <small>Sent when: <?= e($eventTriggers[$t['event']]??'Request updated') ?></small></span><span class="message-template-chevron" aria-hidden="true">⌄</span>
+            </summary>
+            <?php form_start('template'); ?><input type="hidden" name="event" value="<?= e($t['event']) ?>">
+              <?php textarea('Message text','body',$t['body'],800,true); ?>
+              <div class="message-template-actions">
+                <span data-template-count><?= mb_strlen($t['body']) ?> / 800 characters</span>
+                <div>
+                  <button class="btn btn-outline-primary" type="button" data-template-preview>Preview</button>
+                  <button class="btn btn-primary" type="submit">Save template</button>
+                </div>
+              </div>
+            </form>
+          </details>
+        <?php endforeach; ?>
       </section>
     </div>
+    <dialog class="message-preview-dialog" data-template-preview-dialog aria-labelledby="message-preview-title">
+      <div class="message-preview-heading">
+        <div><h2 id="message-preview-title">Message preview</h2><p>Example with sample appointment details.</p></div>
+        <button class="btn btn-outline-secondary" type="button" data-template-preview-close>Close</button>
+      </div>
+      <p class="message-preview-content" data-template-preview-content></p>
+    </dialog>
+    <p class="message-worker-status">Last worker run · <?= $last?e(human_date($last)).' PHT':'No run recorded' ?></p>
     <?php
 }
 function activity_screen(): void {

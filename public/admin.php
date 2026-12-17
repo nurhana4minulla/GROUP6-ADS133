@@ -4,7 +4,7 @@ require dirname(__DIR__).'/app/bootstrap.php';
 foreach (['booking','content','accounts','view','admin-views'] as $module) require ROOT.'/app/'.$module.'.php';
 header('Cache-Control: no-store');
 $tab='dashboard';$user=null;$error=null;$code=null;$notificationCount=0;
-$tabs=['dashboard'=>'Dashboard','requests'=>'Manage Appointments','slots'=>'Availability','projects'=>'Projects','history'=>'History','notifications'=>'Notifications','messages'=>'Messages','cms'=>'Website CMS','activity'=>'Activity','accounts'=>'Accounts'];
+$tabs=['dashboard'=>'Dashboard','requests'=>'Requests','slots'=>'Availability','projects'=>'Projects','history'=>'History','notifications'=>'Notifications','messages'=>'Messages','cms'=>'Website CMS','activity'=>'Activity','accounts'=>'Accounts'];
 try {
     $tab=choice($_GET,'tab',[...array_keys($tabs),'request','reset','print'],false)??'dashboard';
     $user=admin();
@@ -110,6 +110,20 @@ if (!$isAccessPage) {
     try { $notificationCount=staff_notification_count(); }
     catch(Throwable $e) { error_log((string)$e); }
 }
+$staffBreadcrumb=match($tab) {
+    'dashboard'=>'Operations / Philippine time',
+    'requests'=>'Appointments / Inbox',
+    'request'=>$requestNav==='history'?'Appointments / Archive':($requestNav==='projects'?'Operations / Tracking':'Appointments / Inbox'),
+    'slots'=>'Appointments / Schedule',
+    'projects'=>'Operations / Tracking',
+    'history'=>'Appointments / Archive',
+    'notifications'=>'Operations / Follow-up',
+    'messages'=>'Communication / SMS and Viber',
+    'cms'=>'Public website / Content management',
+    'activity'=>'Operations / Audit trail',
+    'accounts'=>'Access / Owner controls',
+    default=>'Operations',
+};
 page_start($tab==='reset'?'Reset password':($user?($tabs[$tab]??'Request details'):'Staff sign-in'),$isAccessPage?'admin admin-auth':'admin');
 ?>
 <?php if (!$isAccessPage): ?>
@@ -117,22 +131,29 @@ page_start($tab==='reset'?'Reset password':($user?($tabs[$tab]??'Request details
   <aside class="staff-sidebar">
     <div class="staff-sidebar-inner">
       <div class="staff-brand">
-        <a class="wordmark" href="admin.php"><img src="assets/brand.png" width="40" height="40" alt=""> Prime Pool / Operations</a>
+        <a class="wordmark" href="admin.php"><img src="assets/brand.png" width="40" height="40" alt=""><span class="staff-brand-name">Prime Pool<small>Operations</small></span></a>
         <button type="button" class="btn btn-outline-secondary staff-menu-toggle" hidden aria-expanded="false" aria-controls="staff-menu">Menu</button>
       </div>
       <div class="staff-menu" id="staff-menu">
-        <nav aria-label="Staff navigation">
-          <?php foreach($tabs as $key=>$label): if($key==='accounts' && $user['role']!=='owner') continue;
-            $active=$tab===$key || ($tab==='request' && $key===$requestNav); ?>
-            <a href="admin.php?tab=<?= e($key) ?>"<?= $active?' aria-current="page"':'' ?>
-              <?= $key==='notifications' && $notificationCount?'aria-describedby="staff-notification-count"':'' ?>>
-              <?= e($label) ?>
-              <?php if ($key==='notifications' && $notificationCount): ?>
-                <span class="staff-notification-count" aria-hidden="true"><?= $notificationCount===100?'99+':$notificationCount ?></span>
-              <?php endif; ?>
-            </a>
-          <?php endforeach; ?>
-        </nav>
+        <?php $navGroups=['Workspace'=>['dashboard','requests','slots','projects'],'Manage'=>['cms','messages','notifications','activity'],'More'=>['history','accounts']]; ?>
+        <?php foreach($navGroups as $group=>$keys): ?>
+        <section class="staff-nav-group" aria-label="<?= e($group) ?>">
+          <p class="staff-group-label"><?= e($group) ?></p>
+          <nav aria-label="<?= e($group) ?>">
+            <?php foreach($keys as $key):
+              if($key==='accounts' && $user['role']!=='owner') continue;
+              $active=$tab===$key || ($tab==='request' && $key===$requestNav); ?>
+              <a href="admin.php?tab=<?= e($key) ?>"<?= $active?' aria-current="page"':'' ?>
+                <?= $key==='notifications' && $notificationCount?'aria-describedby="staff-notification-count"':'' ?>>
+                <span><?= e($tabs[$key]) ?></span>
+                <?php if ($key==='notifications' && $notificationCount): ?>
+                  <span class="staff-notification-count" aria-hidden="true"><?= $notificationCount===100?'99+':$notificationCount ?></span>
+                <?php endif; ?>
+              </a>
+            <?php endforeach; ?>
+          </nav>
+        </section>
+        <?php endforeach; ?>
         <?php if ($notificationCount): ?>
           <span hidden id="staff-notification-count"><?= $notificationCount===100?'More than 99':$notificationCount ?> items need attention</span>
         <?php endif; ?>
@@ -140,6 +161,10 @@ page_start($tab==='reset'?'Reset password':($user?($tabs[$tab]??'Request details
       </div>
     </div>
   </aside>
+  <header class="staff-topbar">
+    <p><?= e($staffBreadcrumb) ?></p>
+    <div><span>Prime Pool Peninsula</span><span class="staff-avatar" aria-hidden="true">PP</span></div>
+  </header>
 <?php else: ?>
 <header class="admin-header">
   <a class="wordmark" href="index.php"><img src="assets/brand.png" width="40" height="40" alt=""> Prime Pool / Operations</a>

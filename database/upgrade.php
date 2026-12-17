@@ -42,7 +42,13 @@ if ($missing('content','external_url')) {
         MODIFY kind ENUM('company','service','portfolio','team') NOT NULL,
         ADD external_url VARCHAR(2048) NULL");
 }
-// Seed supplied portfolios once so setup never restores an entry staff removed.
+$contactMethodLength=(int)(one("SELECT CHARACTER_MAXIMUM_LENGTH AS n FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='requests' AND COLUMN_NAME='contact_method'")['n'] ?? 0);
+$contactOtherLength=(int)(one("SELECT CHARACTER_MAXIMUM_LENGTH AS n FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='requests' AND COLUMN_NAME='contact_other'")['n'] ?? 0);
+if ($contactMethodLength<100) db()->exec('ALTER TABLE requests MODIFY contact_method VARCHAR(100) NOT NULL');
+if ($contactOtherLength<360) db()->exec('ALTER TABLE requests MODIFY contact_other VARCHAR(360) NULL');
+// Seed the supplied portfolio once so setup never restores an entry staff removed.
 tx(function () {
     if (run("INSERT IGNORE INTO setup_state(name) VALUES ('team-portfolios-initial')")->rowCount()) {
         run("INSERT IGNORE INTO content(kind,slug,title,description,external_url,published,sort_order)

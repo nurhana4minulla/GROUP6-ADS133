@@ -4,7 +4,7 @@ declare(strict_types=1);
 return [
     'requests' => [
         'requests_company_contact' => "client_kind <> 'company' OR NULLIF(TRIM(contact_person), '') IS NOT NULL",
-        'requests_preferred_email' => "contact_method <> 'Email' OR NULLIF(TRIM(email), '') IS NOT NULL",
+        'requests_preferred_email' => "LOCATE('Email',contact_method) = 0 OR NULLIF(TRIM(email), '') IS NOT NULL",
     ],
     'pool_details' => [
         'pool_details_positive_dimensions' => '(length_m IS NULL OR length_m > 0) AND
